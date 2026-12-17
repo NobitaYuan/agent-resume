@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>AgentResume · 我的简历</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="dialog.css">
+<link rel="stylesheet" href="paper.css">
+</head>
+<body>
+<div id="app"></div>
+<dialog id="modal"></dialog>
+<div id="pop" hidden></div>
+<div id="toast" role="status"></div>
+<div id="drop">松开即可添加为素材</div>
+<input id="attach" type="file" multiple hidden>
+<input id="source" type="file" accept=".md,.markdown,.json" hidden>
+<script src="icons.js"></script>
+<script src="paper.js"></script>
+<script src="reader.js"></script>
+<script src="app.js"></script>
+<script src="modals.js"></script>
+<script src="import.js"></script>
+</body>
+</html>

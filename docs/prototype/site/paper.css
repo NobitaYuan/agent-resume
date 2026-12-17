@@ -1,0 +1,242 @@
+/* A4 at 96 dpi. The surrounding preview controls the scale. */
+.paper {
+  --pr-ink: #162b45;
+  --pr-color: #294b73;
+  --pr-line: #c4cfdb;
+  --pr-sub: #46576b;
+  --pr-gap: 24px;
+  width: 794px;
+  min-width: 794px;
+  min-height: 1123px;
+  padding: 47px 52px;
+  background: white;
+  color: #303b48;
+  color-scheme: light;
+  font: 400 15.5px/1.62 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.paper, .paper * { box-sizing: border-box; }
+.paper .pr-identity { padding-bottom: 18px; border-bottom: 2px solid var(--pr-ink); }
+.paper .pr-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 21px; }
+.paper .pr-name {
+  color: var(--pr-ink);
+  font-size: 41px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+.paper .pr-role { font-size: 19px; line-height: 1.4; color: var(--pr-color); letter-spacing: 1px; }
+.paper .pr-contacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 26px;
+  margin-top: 12px;
+  color: var(--pr-sub);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.paper .pr-contacts span { display: flex; align-items: center; gap: 7px; }
+.paper .pr-contacts svg { width: 16px; height: 16px; flex: none; color: var(--pr-color); }
+.paper :is(.pr-name, .pr-role, .pr-contacts):empty { display: none; }
+
+.paper .pr-section { margin-top: var(--pr-gap); }
+.paper .pr-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--pr-ink);
+  break-after: avoid;
+}
+.paper .pr-heading::before {
+  content: "";
+  width: 5px;
+  height: 19px;
+  background: var(--pr-color);
+}
+.paper .pr-heading::after {
+  content: "";
+  height: 1px;
+  margin-left: 4px;
+  flex: 1;
+  background: var(--pr-line);
+}
+.paper .pr-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 15px;
+  line-height: 1.5;
+  margin-bottom: 5px;
+  break-after: avoid;
+}
+.paper .pr-entry:last-child { margin-bottom: 0; }
+.paper .pr-section > :not(.pr-heading) + .pr-entry { margin-top: 15px; }
+.paper .pr-entry strong { font-size: 17px; color: var(--pr-ink); font-weight: 700; }
+.paper .pr-entry span { color: var(--pr-sub); font-size: 15px; }
+.paper .pr-entry small {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--pr-sub);
+  font-variant-numeric: tabular-nums;
+}
+.paper .pr-bullet { position: relative; padding-left: 17px; }
+.paper .pr-bullet::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: .67em;
+  width: .28em;
+  height: .28em;
+  background: var(--pr-color);
+  border-radius: 50%;
+}
+.paper :is(.pr-bullet, .pr-skill, .pr-text) + :is(.pr-bullet, .pr-skill, .pr-text) { margin-top: 3px; }
+.paper .pr-skill strong { color: var(--pr-ink); font-weight: 600; }
+.paper .pr-skill strong::after { content: "："; }
+
+/* Dark sidebar */
+.paper.paper--split {
+  --pr-ink: #203348;
+  --pr-color: #415471;
+  --pr-line: #b6c3d0;
+  --pr-gap: 29px;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.paper .pr-side {
+  --pr-ink: #fff;
+  --pr-color: #d0deeb;
+  --pr-sub: #dce5ed;
+  --pr-line: #607288;
+  --pr-gap: 44px;
+  min-width: 0;
+  background: #27384b;
+  color: #dce5ed;
+  padding: 55px 26px;
+}
+.paper .pr-side .pr-identity { padding-bottom: 0; border: 0; }
+.paper .pr-side .pr-intro { display: block; }
+.paper .pr-side .pr-name { font-size: 36px; }
+.paper .pr-side .pr-role { font-size: 18px; margin-top: 10px; }
+.paper .pr-side .pr-contacts {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 28px;
+  padding-top: 25px;
+  border-top: 1px solid var(--pr-line);
+  font-size: 14px;
+}
+.paper .pr-side .pr-contacts span { max-width: 100%; gap: 10px; }
+.paper.paper--split .pr-heading { margin-bottom: 14px; }
+.paper.paper--split .pr-heading::before { display: none; }
+.paper .pr-side .pr-heading { font-size: 18px; }
+.paper .pr-side .pr-entry { display: grid; gap: 5px; }
+.paper .pr-side .pr-entry small { margin: 0; color: #b2c3d5; }
+.paper .pr-side .pr-skill { font-size: 14px; }
+.paper .pr-side .pr-skill + .pr-skill { margin-top: 19px; }
+.paper .pr-side .pr-skill strong { display: block; margin-bottom: 3px; font-size: 15.5px; }
+.paper .pr-side .pr-skill strong::after { content: none; }
+.paper .pr-body { min-width: 0; padding: 52px 35px; }
+.paper .pr-body > .pr-section:first-child { margin-top: 0; }
+.paper .pr-body .pr-entry { column-gap: 11px; margin-bottom: 8px; }
+.paper .pr-body .pr-section > :not(.pr-heading) + .pr-entry { margin-top: 20px; }
+
+/* Centered serif title */
+.paper.paper--minimal {
+  --pr-ink: #352d28;
+  --pr-color: #8a593b;
+  --pr-line: #d8c2ae;
+  --pr-sub: #6e5c4e;
+  --pr-gap: 22px;
+  padding: 44px 54px;
+  color: #443e3a;
+}
+.paper.paper--minimal .pr-identity { border: 0; padding: 0; text-align: center; }
+.paper.paper--minimal .pr-intro { display: block; }
+.paper.paper--minimal :is(.pr-name, .pr-heading) {
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  font-weight: 700;
+}
+.paper.paper--minimal .pr-name { font-size: 44px; letter-spacing: 8px; text-indent: 8px; }
+.paper.paper--minimal .pr-role { margin-top: 6px; font-size: 18px; letter-spacing: 2px; }
+.paper.paper--minimal .pr-contacts { justify-content: center; gap: 6px 18px; }
+.paper.paper--minimal .pr-contacts svg { display: none; }
+.paper.paper--minimal .pr-contacts span + span::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  margin-right: 11px;
+  border-radius: 50%;
+  background: var(--pr-color);
+}
+.paper.paper--minimal .pr-heading { gap: 16px; letter-spacing: 2.5px; font-size: 21px; color: var(--pr-color); }
+.paper.paper--minimal .pr-heading::before { height: 1px; flex: 1; background: var(--pr-line); }
+.paper.paper--minimal .pr-heading::after { margin: 0; }
+
+/* Timeline */
+.paper.paper--timeline {
+  --pr-ink: #153c40;
+  --pr-color: #1e726e;
+  --pr-sub: #466667;
+  --pr-line: #aecfcc;
+  padding: 50px 52px;
+}
+.paper.paper--timeline .pr-identity {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 22px;
+  padding-bottom: 20px;
+  border-color: var(--pr-color);
+}
+.paper.paper--timeline .pr-intro { display: block; }
+.paper.paper--timeline .pr-role { margin-top: 6px; }
+.paper.paper--timeline .pr-contacts { flex-direction: column; margin: 0; align-items: flex-start; }
+.paper.paper--timeline .pr-contacts span { max-width: 100%; }
+.paper.paper--timeline .pr-section { position: relative; padding-left: 30px; }
+.paper.paper--timeline .pr-section:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  height: calc(100% + var(--pr-gap));
+  width: 1px;
+  background: var(--pr-line);
+}
+.paper.paper--timeline .pr-heading { color: var(--pr-color); }
+.paper.paper--timeline .pr-heading::before {
+  box-sizing: border-box;
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  width: 13px;
+  height: 13px;
+  background: #fff;
+  border: 3px solid var(--pr-color);
+  border-radius: 50%;
+}
+.paper.paper--timeline .pr-heading::after { content: none; }
+
+/* Hints appear only on a completely blank draft and never print. */
+.paper.paper--empty :is(.pr-identity, .pr-section) { opacity: .42; }
+.paper.paper--empty .pr-section { min-height: 120px; }
+.paper.paper--empty .pr-hint { color: var(--pr-sub); }
+.paper.paper--empty .pr-side :is(.pr-identity, .pr-section) { opacity: .62; }
+@media print {
+  .paper.paper--empty :is(.pr-identity, .pr-section) { visibility: hidden; }
+}

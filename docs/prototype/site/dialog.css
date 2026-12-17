@@ -1,0 +1,209 @@
+#modal {
+  --edge: #e5e3de;
+  --quiet: #73716b;
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 25px 27px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgb(48 45 39 / 8%);
+  border-radius: 16px;
+  box-shadow: 0 20px 70px rgb(26 24 20 / 18%), 0 4px 16px rgb(26 24 20 / 6%);
+  background: #fff;
+  color: #262521;
+}
+#modal.wide { width: 960px; }
+#modal.edit-dialog { width: 550px; }
+#modal::backdrop { background: rgb(27 26 24 / 36%); }
+#modal .modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+#modal .modal-head h2 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -.35px;
+  overflow-wrap: anywhere;
+}
+#modal .modal-head > button { flex: none; margin: -3px -6px 0 0; }
+#modal h3 { margin: 21px 0 11px; font-size: 15px; font-weight: 600; }
+#modal p { margin: 12px 0; line-height: 1.75; color: #514f49; overflow-wrap: anywhere; }
+#modal .modal-head p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: var(--quiet); }
+#modal hr { border: 0; border-top: 1px solid var(--edge); margin: 20px 0; }
+#modal pre {
+  margin: 0;
+  padding: 16px;
+  max-height: 50dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f8f8f6;
+  border-radius: 10px;
+  color: #494741;
+  font: 13px/1.8 Consolas, monospace;
+}
+#modal .foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 24px;
+}
+#modal .foot [data-act="import-back"] { display: flex; align-items: center; gap: 5px; color: var(--quiet); }
+#modal .foot [data-act="import-back"]:hover { color: #24231f; }
+
+#modal label {
+  display: block;
+  min-width: 0;
+  color: #423f39;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+#modal > :is(label, .formline) + :is(label, .formline) { margin-top: 16px; }
+#modal .formline { display: flex; gap: 14px; align-items: flex-start; }
+#modal .formline > label { flex: 1; }
+#modal .formline.multi {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 14px 20px;
+}
+#modal :is(input:where(:not([type="checkbox"], [type="radio"])), textarea, select) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #dedcd6;
+  border-radius: 9px;
+  background: #fff;
+  color: #262521;
+  line-height: 1.5;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  transition: border-color .15s, box-shadow .15s;
+}
+#modal label > :is(input:not([type="checkbox"], [type="radio"]), textarea, select) { margin-top: 7px; }
+#modal :is(input, textarea, select):focus {
+  outline: 0;
+  border-color: #85817a;
+  box-shadow: 0 0 0 3px rgb(48 44 36 / 7%);
+}
+#modal :is(input, textarea)::placeholder { color: #a09d96; }
+#modal textarea {
+  min-height: 112px;
+  max-height: 48dvh;
+  resize: vertical;
+  line-height: 1.8;
+  padding: 12px;
+  text-overflow: clip;
+}
+#modal select { cursor: pointer; }
+#modal .note {
+  padding: 11px 13px;
+  margin-top: 15px;
+  border-radius: 9px;
+  background: #f7f6f3;
+  color: #69665e;
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#modal #importError:not(:empty) { margin-top: 10px; }
+#modal #importInactive { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+#modal .blank-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: auto;
+  gap: 13px;
+  padding: 16px 18px;
+  margin: 20px 0;
+  background: #fcfcfb;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  text-align: left;
+  color: var(--quiet);
+  white-space: normal;
+}
+#modal .blank-row:hover { border-color: #c5c1b9; background: #f7f6f3; }
+#modal .blank-row > svg:first-child { color: #36342e; }
+#modal .blank-row b { font-size: 15px; font-weight: 600; color: #262521; }
+#modal :is(.blank-row, .setting, .version) small {
+  margin-top: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+#modal .paths { display: grid; gap: 5px; max-height: 42dvh; overflow: auto; }
+#modal .paths > * { min-width: 0; overflow-wrap: anywhere; }
+#modal .setting { display: flex; align-items: center; gap: 12px; padding: 15px 0; }
+#modal .setting + .setting { border-top: 1px solid var(--edge); }
+#modal .setting strong { font-size: 14px; font-weight: 600; }
+#modal .setting:has(+ .foot) { padding-bottom: 0; }
+
+#modal .history-wrap {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+  height: clamp(220px, 90dvh - 202px, 660px);
+}
+#modal .versions, #modal .history-preview { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#modal .version {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+#modal .version + .version { margin-top: 4px; }
+#modal .version:hover { background: #faf9f7; }
+#modal .version.on { background: #f4f3ef; border-color: var(--edge); font-weight: 600; }
+#modal .history-preview {
+  padding: 20px;
+  border-radius: 10px;
+  background: #f3f2ef;
+  box-shadow: inset 0 0 0 1px rgb(45 42 36 / 4%);
+}
+#modal .history-preview .paper-fit {
+  /* Keep the preview fluid when scaleAll writes its measured width. */
+  width: 100% !important;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgb(40 38 34 / 10%);
+}
+
+@media (max-width: 720px) {
+  #modal { max-width: calc(100vw - 24px); padding: 20px; }
+  #modal .history-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  #modal .versions { display: flex; gap: 6px; }
+  #modal .version { flex: 0 0 168px; padding: 8px 10px; }
+  #modal .version + .version { margin: 0; }
+  #modal .history-preview { padding: 12px; }
+}
+@media (max-width: 520px) {
+  #modal { padding: 18px 16px; }
+  #modal .modal-head { margin-bottom: 17px; }
+  #modal .modal-head h2 { font-size: 19px; }
+  #modal .formline { flex-direction: column; align-items: stretch; }
+  #modal .formline.multi { column-gap: 12px; }
+  #modal .setting { gap: 7px; }
+  #modal .foot { gap: 7px; margin-top: 19px; }
+  #modal .blank-row { gap: 8px; padding: 14px 12px; }
+  #modal .blank-row > div { flex: 1; }
+  #modal .blank-row > i { display: none; }
+  #modal #importInactive { flex-wrap: wrap; }
+}
