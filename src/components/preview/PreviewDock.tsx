@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { useTranslations } from "@/i18n/compat/client";
 import { useRouter } from "@/lib/navigation";
+import { isDesktopApp } from "@/lib/desktop";
 import { Dock, DockIcon } from "@/components/magicui/dock";
 import { Button } from "@/components/ui/button";
 import {
@@ -90,6 +91,7 @@ const PreviewDock = ({
   togglePreviewPanel,
   resumeContentRef
 }: PreviewDockProps) => {
+  const desktop = isDesktopApp();
   const router = useRouter();
   const t = useTranslations("previewDock");
   const { checkGrammar, isChecking } = useGrammarCheck();
@@ -179,7 +181,7 @@ const PreviewDock = ({
                   </TooltipContent>
                 </Tooltip>
               </DockIcon>
-              <DockIcon>
+              {!desktop && <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div
@@ -204,7 +206,7 @@ const PreviewDock = ({
                     </p>
                   </TooltipContent>
                 </Tooltip>
-              </DockIcon>
+              </DockIcon>}
               <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -241,6 +243,7 @@ const PreviewDock = ({
                   <PdfExport>
                     <TooltipTrigger asChild>
                       <button
+                        aria-label={t("export.tooltip")}
                         className={cn(
                           "flex cursor-pointer h-7 w-7 items-center justify-center rounded-lg",
                           "hover:bg-gray-100/50 dark:hover:bg-secondary/50",
@@ -376,7 +379,7 @@ const PreviewDock = ({
                   </TooltipContent>
                 </Tooltip>
               </DockIcon>
-              <DockIcon>
+              {!desktop && <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
@@ -394,8 +397,8 @@ const PreviewDock = ({
                     <p>{t("github")}</p>
                   </TooltipContent>
                 </Tooltip>
-              </DockIcon>
-              <ContactPopover
+              </DockIcon>}
+              {!desktop && <ContactPopover
                 side="left"
                 align="end"
                 sideOffset={14}
@@ -423,16 +426,19 @@ const PreviewDock = ({
                     <Phone className="h-4 w-4" />
                   </button>
                 </TooltipTrigger>
-              </ContactPopover>
+              </ContactPopover>}
             </div>
           </Dock>
         </TooltipProvider>
 
-        <MagicThread height={60} />
-        
-        <div className="w-[56px] flex justify-center">
-          <FAQDialog />
-        </div>
+        {!desktop && (
+          <>
+            <MagicThread height={60} />
+            <div className="w-[56px] flex justify-center">
+              <FAQDialog />
+            </div>
+          </>
+        )}
       </div>
     </>
   );

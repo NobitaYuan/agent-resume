@@ -1,6 +1,7 @@
 
 import React, { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
+import { isDesktopApp } from "@/lib/desktop";
 
 interface ContributionDay {
   date: string;
@@ -176,10 +177,13 @@ const GithubContributions: React.FC<GithubContributionsProps> = ({
       }
     }
 
-    if (username) {
+    if (username && !isDesktopApp()) {
       loadContributions();
     }
   }, [githubKey, username, year]);
+
+  // 不用导入文件中的旧凭据在桌面端发起网络请求。
+  if (isDesktopApp()) return null;
 
   if (loading) {
     return <div className="animate-pulse bg-gray-200 h-32 rounded-md"></div>;

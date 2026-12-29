@@ -11,6 +11,7 @@ import IconSelector from "../IconSelector";
 import AlignSelector from "./AlignSelector";
 import Field from "../Field";
 import { cn } from "@/lib/utils";
+import { isDesktopApp } from "@/lib/desktop";
 import { DEFAULT_FIELD_ORDER } from "@/config";
 import { useResumeStore } from "@/store/useResumeStore";
 import { BasicFieldType, CustomFieldType } from "@/types/resume";
@@ -588,7 +589,7 @@ const BasicPanel: React.FC = () => {
                     </Button>
                   </motion.div>
                 </motion.div>
-                <motion.div className="space-y-3">
+                {!isDesktopApp() && <motion.div className="space-y-3">
                   <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -641,7 +642,7 @@ const BasicPanel: React.FC = () => {
                       </div>
                     </div>
                   </motion.div>
-                </motion.div>
+                </motion.div>}
               </motion.div>
             </motion.div>
           </div>

@@ -3,7 +3,8 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import tsconfigPaths from "vite-tsconfig-paths";
 
-export default defineConfig({
+export const createConfig = (desktop = false) => defineConfig({
+  build: desktop ? { outDir: "build/renderer" } : {},
   server: {
     port: 3000
   },
@@ -33,7 +34,9 @@ export default defineConfig({
       },
       // Public pages have no request-specific data. Build them once instead of
       // spending Worker CPU rendering the same document on every visit.
-      pages: [{ path: "/zh" }, { path: "/en" }, { path: "/zh/offerin" }],
+      // Electron only ships the client. Route reloads use the same static shell.
+      spa: desktop ? { enabled: true, maskPath: "/app/dashboard/resumes" } : undefined,
+      pages: desktop ? [] : [{ path: "/zh" }, { path: "/en" }, { path: "/zh/offerin" }],
       prerender: {
         enabled: true,
         autoStaticPathsDiscovery: false,
@@ -46,3 +49,5 @@ export default defineConfig({
     viteReact()
   ]
 });
+
+export default defineConfig(() => createConfig());

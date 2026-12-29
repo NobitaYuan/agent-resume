@@ -1,4 +1,5 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { isDesktopApp } from "@/lib/desktop";
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +10,11 @@ import { useAIConfigStore } from "@/store/useAIConfigStore";
 
 export const Route = createFileRoute("/auth/orcarouter/callback")({
   ssr: false,
+  beforeLoad: () => {
+    if (isDesktopApp()) {
+      throw redirect({ to: "/app/dashboard/resumes", replace: true });
+    }
+  },
   head: () => ({ meta: [
     { name: "robots", content: "noindex,nofollow" },
     { name: "referrer", content: "no-referrer" },

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useLocale } from "@/i18n/compat/client";
 import { locales, localeNames, type Locale } from "@/i18n/config";
-import { getLocaleFromPathname, replacePathLocale } from "@/i18n/runtime";
+import { getLocaleFromPathname, replacePathLocale, savePreferredLocale } from "@/i18n/runtime";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 export const LOCALE_CHANGE_EVENT = "app:locale-change";
@@ -28,10 +28,7 @@ export function useLocaleSwitch() {
 
   const switchLocale = useCallback(
     (nextLocale: Locale) => {
-      if (typeof document !== "undefined") {
-        document.cookie = `NEXT_LOCALE=${nextLocale}; path=/; max-age=31536000; SameSite=Lax`;
-      }
-
+      savePreferredLocale(nextLocale);
       dispatchLocaleChange(nextLocale);
 
       const currentPathLocale = getLocaleFromPathname(pathname);

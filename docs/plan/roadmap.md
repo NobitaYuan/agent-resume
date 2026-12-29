@@ -4,7 +4,9 @@
 
 ## 当前进度
 
-**已完成 P0 源码调研和可行性验证。下一步从 P1 开始。** 已有的 Web 编辑器、交互原型、临时验证脚本和正式桌面应用需要分别看待。目前没有可交付的安装包。测试结果和限制见 [Windows 实测记录](../research/windows-probe.md)。
+**P1 Windows 桌面入口已可本地试用。** 执行 `pnpm desktop:dev` 开发，或用 `pnpm desktop:pack` 生成解包版。已验证手动编辑、语言切换、JSON 导入导出、本机 PDF 和重启，仍需在没有开发环境的独立 Windows 账户复测。详见 [P1 验证记录](../research/desktop-p1.md)和 [P0 技术探针](../research/windows-probe.md)。
+
+**下一步是 P2 文件读写和历史。** 目前简历存在桌面应用的本地存储中。旧共享目录同步已停用，尚未接管目录中的 `resume.json`。先明确旧 JSON 凭据的处理方式，再从下方第 3 项开始。Agent 对话从 P3 接入。
 
 | 阶段 | 可以亲手验证的结果 | 主要工作 | 关联验收 |
 | --- | --- | --- | --- |
@@ -36,7 +38,7 @@
 
 | 最迟决策时间 | 问题 | 建议取舍 |
 | --- | --- | --- |
-| P1 打包前 | 桌面发布是否需要同时维护独立 Web 产品 | 首版交付桌面端，保留 Web 构建作为上游回归入口。单独审查现有 [Cloudflare](../../.github/workflows/deploy.yml)、[Docker](../../.github/workflows/docker-publish.yml) 和 [Release](../../.github/workflows/release.yml) 流程，不把现有推送触发器当作桌面发布。 |
+| 对外分发前 | 是否同时维护独立 Web 产品 | P1 保留 Web 构建供回归。现有 [Cloudflare](../../.github/workflows/deploy.yml) 和 [Docker](../../.github/workflows/docker-publish.yml) 工作流监听 main 推送，[Release](../../.github/workflows/release.yml) 监听版本标签。桌面端目前仅在本地打包，未更改这些触发器。 |
 | P2 旧文件导入前 | 含旧 GitHub 令牌的 JSON 如何兼容 | 不动原件，提供独立的脱敏副本供 Agent 使用。核对兼容字段和历史快照范围。 |
 | P3 接入前 | 适配器随应用交付还是运行时安装 | 优先验证打包固定版本适配器并复用本机已登录 CLI。对找不到命令、版本不兼容、缺少工具分别给出引导。验证结果再决定是否增加原生驱动。 |
 | 对外分发前 | 发行方式、许可和升级渠道 | 按 [上游许可文件](../../LICENSE)和所选依赖逐项核对，并明确安装、签名和更新渠道。 |

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslations, useLocale } from "@/i18n/compat/client";
 import { useRouter } from "@/lib/navigation";
-import { Plus, Settings, AlertCircle } from "lucide-react";
+import { isDesktopApp } from "@/lib/desktop";
+import { Braces, Plus, Settings, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,7 @@ import { ResumeCardItem } from "./ResumeCardItem";
 import { AnimatedImportButton } from "./AnimatedImportButton";
 import {
     createResumeFromAIResult,
+    isNativeResume,
     toStringArray
 } from "./utils";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
@@ -40,6 +42,7 @@ const PDF_MAX_IMAGE_WIDTH = 1600;
 type PendingImport = { content: ImportedResumeContent; fileName: string; source: "pdf" | "markdown"; warnings: string[] };
 
 export const ResumeWorkbench = () => {
+    const desktop = isDesktopApp();
     const t = useTranslations();
     const locale = useLocale();
     const {
@@ -73,6 +76,7 @@ export const ResumeWorkbench = () => {
     const pdfFileInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
+        if (desktop) return;
         const loadSavedConfig = async () => {
             try {
                 const handle = await getFileHandle("syncDirectory");
@@ -86,10 +90,10 @@ export const ResumeWorkbench = () => {
         };
 
         loadSavedConfig();
-    }, []);
+    }, [desktop]);
 
     const handleCreateFromModal = (templateId: string | null) => {
-        const isBlank = !templateId;
+        const isBlank = desktop || !templateId;
         const newId = createResume(templateId, isBlank);
 
         if (templateId) {
@@ -139,13 +143,15 @@ export const ResumeWorkbench = () => {
 
     const importResumeFromJson = async (file: File) => {
         const content = await file.text();
-        const config = JSON.parse(content);
+        const config = JSON.parse(content.replace(/^\uFEFF/, ""));
+        if (desktop && !isNativeResume(config)) throw new Error("Invalid resume JSON");
         const now = new Date().toISOString();
         const { generateUUID } = await import("@/utils/uuid");
-        const { initialResumeState } = await import("@/config/initialResumeData");
+        const { initialResumeState, blankResumeState, blankResumeStateEn } = await import("@/config/initialResumeData");
+        const blank = locale === "en" ? blankResumeStateEn : blankResumeState;
 
         const newResume = {
-            ...initialResumeState,
+            ...(desktop ? blank : initialResumeState),
             ...config,
             id: generateUUID(),
             createdAt: now,
@@ -232,7 +238,7 @@ export const ResumeWorkbench = () => {
             setIsImporting(true);
             await importResumeFromJson(file);
         } catch (error) {
-            console.error("Import JSON error:", error);
+            if (!desktop) console.error("Import JSON error:", error);
             toast.error(t("dashboard.resumes.importError"));
         } finally {
             setIsImporting(false);
@@ -265,7 +271,7 @@ export const ResumeWorkbench = () => {
                 transition={{ duration: 0.3 }}
                 className="flex-1 space-y-6 py-8"
             >
-                <motion.div
+                {!desktop && <motion.div
                     className="flex w-full items-center justify-center px-4"
                     initial={{ y: 20, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
@@ -315,7 +321,7 @@ export const ResumeWorkbench = () => {
                             </AlertDescription>
                         </Alert>
                     )}
-                </motion.div>
+                </motion.div>}
 
                 <motion.div
                     className="px-4 sm:px-6 flex items-center justify-between"
@@ -327,7 +333,27 @@ export const ResumeWorkbench = () => {
                         {t("dashboard.resumes.myResume")}
                     </h1>
                     <div className="flex items-center space-x-2">
-                        <AnimatedImportButton onClick={() => setIsImportDialogOpen(true)} t={t} />
+                        {desktop ? (
+                            <>
+                                <input
+                                    ref={jsonFileInputRef}
+                                    type="file"
+                                    accept=".json,application/json"
+                                    className="hidden"
+                                    onChange={handleJsonFileChange}
+                                />
+                                <Button
+                                    variant="outline"
+                                    disabled={isImporting}
+                                    onClick={() => jsonFileInputRef.current?.click()}
+                                >
+                                    <Braces className="h-4 w-4" />
+                                    {t("dashboard.resumes.importDialog.jsonTitle")}
+                                </Button>
+                            </>
+                        ) : (
+                            <AnimatedImportButton onClick={() => setIsImportDialogOpen(true)} t={t} />
+                        )}
                         <motion.div
                             whileHover={{ scale: 1.05 }}
                             whileTap={{ scale: 0.95 }}
@@ -413,12 +439,12 @@ export const ResumeWorkbench = () => {
                     onCreate={handleCreateFromModal}
                 />
 
-                <ResumeImportPreview content={pendingImport?.content ?? null} source={pendingImport?.source} warnings={pendingImport?.warnings} onCancel={() => {
+                {!desktop && <ResumeImportPreview content={pendingImport?.content ?? null} source={pendingImport?.source} warnings={pendingImport?.warnings} onCancel={() => {
                     if (pendingImport?.source === "markdown") setIsMarkdownDialogOpen(true);
                     setPendingImport(null);
-                }} onConfirm={confirmImport} />
-                <MarkdownImportDialog key={markdownDraftKey} open={isMarkdownDialogOpen} connection={markdownConnection} onOpenChange={setIsMarkdownDialogOpen} onConfigure={() => router.push("/app/dashboard/ai")} onParsed={(content, fileName, warnings) => setPendingImport({ content, fileName, warnings, source: "markdown" })} />
-                <ImportResumeDialog
+                }} onConfirm={confirmImport} />}
+                {!desktop && <MarkdownImportDialog key={markdownDraftKey} open={isMarkdownDialogOpen} connection={markdownConnection} onOpenChange={setIsMarkdownDialogOpen} onConfigure={() => router.push("/app/dashboard/ai")} onParsed={(content, fileName, warnings) => setPendingImport({ content, fileName, warnings, source: "markdown" })} />}
+                {!desktop && <ImportResumeDialog
                     modelLabel={isPdfImportConfigured(pdfConnection) && pdfConnection ? modelDisplayName(pdfConnection) : t("dashboard.resumes.importDialog.modelNotConfigured")}
                     markdownModelLabel={isModelConfigured(markdownConnection) && markdownConnection ? modelDisplayName(markdownConnection) : t("dashboard.resumes.importDialog.modelNotConfigured")}
                     pdfProvider={isPdfImportConfigured(pdfConnection) ? pdfConnection?.provider : undefined}
@@ -432,7 +458,7 @@ export const ResumeWorkbench = () => {
                     pdfFileInputRef={pdfFileInputRef}
                     onJsonFileChange={handleJsonFileChange}
                     onPdfFileChange={handlePdfFileChange}
-                />
+                />}
             </motion.div>
         </ScrollArea>
     );

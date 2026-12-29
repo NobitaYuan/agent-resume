@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import type { jsPDF as JsPDF } from "jspdf";
 import { PDF_EXPORT_CONFIG } from "@/config";
+import { isDesktopApp, exportDesktopPdf } from "@/lib/desktop";
 import { getFontFaceCss, normalizeFontFamily } from "@/utils/fonts";
 import { cloneResumeForExport, waitForResumeAssets } from "@/utils/resumeLayout";
 import { ResumeData } from "@/types/resume";
@@ -69,6 +70,23 @@ export const getOptimizedStyles = () => {
 };
 
 const IMAGE_INLINE_TIMEOUT_MS = 8000;
+
+// 桌面打印窗只允许内嵌图片和应用自带的静态资源。克隆前检查，
+// 避免为导出重新请求远程图片，或在缺失头像、校徽时报告导出成功。
+const getDesktopImageSource = (image: HTMLImageElement) => {
+  const src = image.currentSrc || image.src;
+  if (src.startsWith("data:")) return src;
+  const url = new URL(src);
+  if (
+    url.host !== window.location.host ||
+    url.protocol !== window.location.protocol ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("//")
+  ) {
+    throw new Error("Desktop export requires local images");
+  }
+  return url.pathname + url.search + url.hash;
+};
 
 const fetchImageBlobForExport = async (rawSrc: string): Promise<Blob | null> => {
   const tryFetchBlob = async (url: string): Promise<Blob | null> => {
@@ -351,11 +369,16 @@ const prepareLongPageCapture = async ({
       throw new Error(`PDF element #${elementId} not found`);
     }
 
+    const desktop = isDesktopApp();
+    if (desktop) {
+      pdfElement.querySelectorAll("img").forEach(getDesktopImageSource);
+      await waitForResumeAssets(pdfElement);
+    }
     const selectedFontFamily = normalizeFontFamily(fontFamily);
     const clonedElement = cloneResumeForExport(pdfElement);
     hidePageBreakLines(clonedElement);
     removeLongPageHeightConstraints(clonedElement);
-    await optimizeImages(clonedElement);
+    if (!desktop) await optimizeImages(clonedElement);
 
     clonedElement.style.setProperty("padding", `${pagePadding}px`, "important");
     clonedElement.style.setProperty("box-sizing", "border-box", "important");
@@ -692,7 +715,9 @@ export const exportToPdf = async ({
       throw new Error(`PDF element #${elementId} not found`);
     }
 
+    const desktop = isDesktopApp();
     await waitForResumeAssets(pdfElement);
+    const localImages = desktop ? Array.from(pdfElement.querySelectorAll("img"), getDesktopImageSource) : [];
     const clonedElement = cloneResumeForExport(pdfElement, true);
     const selectedFontFamily = normalizeFontFamily(fontFamily);
     // 内层保留预览的 zoom 和排版宽度，仅把外层 padding 转为 PDF 页边距。
@@ -701,13 +726,14 @@ export const exportToPdf = async ({
 
     hidePageBreakLines(clonedElement);
 
-    const fontBaseUrl = getExportFontBaseUrl();
+    // 打印窗始终在应用自己的协议下加载，字体和图片使用从根目录算起的路径。
+    const fontBaseUrl = desktop ? undefined : getExportFontBaseUrl();
     const [capturedStyles, fontFaceCss] = await Promise.all([
       getOptimizedStyles(),
-      fontBaseUrl
+      desktop || fontBaseUrl
         ? getFontFaceCss(selectedFontFamily, { baseUrl: fontBaseUrl })
         : Promise.resolve(""),
-      optimizeImages(clonedElement)
+      desktop ? undefined : optimizeImages(clonedElement)
     ]);
 
     // 注入 PdfExport.tsx 中的样式增强
@@ -724,6 +750,29 @@ export const exportToPdf = async ({
 
     const normalizedMargin =
       Number.isFinite(pagePadding) && pagePadding >= 0 ? pagePadding : 0;
+    if (desktop) {
+      clonedElement.querySelectorAll("img").forEach((image, index) => {
+        image.removeAttribute("srcset");
+        image.src = localImages[index];
+      });
+      // 只传打印内容。预览内的样式已收集到 styles，保留正文和用户设置的富文本格式。
+      clonedElement.querySelectorAll("style, button, [role=toolbar]").forEach((node) => node.remove());
+      clonedElement.querySelectorAll("mark.grammar-error").forEach((mark) => {
+        mark.replaceWith(...Array.from(mark.childNodes));
+      });
+      const result = await exportDesktopPdf({
+        title: getSafeFileName(title),
+        content: clonedElement.outerHTML,
+        styles: `${styles}
+          html, body { margin: 0; padding: 0; height: auto; overflow: visible; }
+          body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        `,
+        margin: normalizedMargin
+      });
+      if (result === "saved" && successMessage) toast.success(successMessage);
+      return;
+    }
+
     const payloadJson = JSON.stringify({
       content: clonedElement.outerHTML,
       styles,

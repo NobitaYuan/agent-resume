@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useTranslations } from "@/i18n/compat/client";
 
 import { cn } from "@/lib/utils";
+import { isDesktopApp } from "@/lib/desktop";
 import { Switch } from "@/components/ui/switch";
 import { useAIConfiguration } from "@/hooks/useAIConfiguration";
 import { UnifiedDateInput } from "../ui/unified-date-input";
@@ -91,6 +92,12 @@ const Field = ({
     className
   );
 
+  const handlePolish = useCallback(() => {
+    if (checkConfiguration()) {
+      setShowPolishDialog(true);
+    }
+  }, [checkConfiguration]);
+
   if (type === "date") {
     return (
       <div className="block">
@@ -138,12 +145,6 @@ const Field = ({
     );
   }
 
-  const handlePolish = useCallback(() => {
-    if (checkConfiguration()) {
-      setShowPolishDialog(true);
-    }
-  }, [checkConfiguration]);
-
   if (type === "editor") {
     return (
       <motion.div className="block">
@@ -160,7 +161,7 @@ const Field = ({
               content={value || ""}
               onChange={onChange}
               placeholder={placeholder}
-              onPolish={handlePolish}
+              onPolish={isDesktopApp() ? undefined : handlePolish}
             />
           </React.Suspense>
         </div>

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useRouter } from "@/lib/navigation";
+import { isDesktopApp } from "@/lib/desktop";
 import { Input } from "@/components/ui/input";
 import PdfExport from "../shared/PdfExport";
 import { useResumeStore } from "@/store/useResumeStore";
@@ -34,6 +35,7 @@ interface EditorHeaderProps {
 }
 
 export function EditorHeader({ isMobile }: EditorHeaderProps) {
+  const desktop = isDesktopApp();
   const resumeId = useResumeStore((state) => state.activeResume?.id);
   const resumeTitle = useResumeStore((state) => state.activeResume?.title);
   const updateResumeTitle = useResumeStore((state) => state.updateResumeTitle);
@@ -51,7 +53,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
         (state.future[state.activeResumeId]?.length ?? 0) > 0
     )
   );
-  const errorCount = useGrammarStore((state) => state.errors.length);
+  const errorCount = useGrammarStore((state) => desktop ? 0 : state.errors.length);
   const [grammarDrawerMounted, setGrammarDrawerMounted] = useState(false);
   const router = useRouter();
   const t = useTranslations();
@@ -65,17 +67,19 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
   }, [errorCount]);
 
   useEffect(() => {
+    if (desktop) return;
     const handleOpenDrawer = () => setGrammarDrawerMounted(true);
     document.addEventListener("open-grammar-drawer", handleOpenDrawer);
     return () => {
       document.removeEventListener("open-grammar-drawer", handleOpenDrawer);
     };
-  }, []);
+  }, [desktop]);
 
   const [backupConfigured, setBackupConfigured] = useState<boolean | null>(null);
   const [backupPath, setBackupPath] = useState<string>("");
 
   useEffect(() => {
+    if (desktop) return;
     const checkBackup = async () => {
       try {
         const handle = await getFileHandle("syncDirectory");
@@ -87,7 +91,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
       }
     };
     checkBackup();
-  }, []);
+  }, [desktop]);
 
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null) => {
@@ -143,7 +147,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
               router.push("/app/dashboard/resumes");
             }}
           >
-            <span className="text-lg font-semibold">{t("common.title")}</span>
+            <span className="text-lg font-semibold">{desktop ? "AgentResume" : t("common.title")}</span>
           </motion.div>
 
           <span className="text-muted-foreground/30 hidden md:inline-block font-light">/</span>

@@ -1,3 +1,5 @@
+import { isDesktopApp } from "@/lib/desktop";
+
 // 存储文件句柄和配置信息
 const DB_NAME = "FileHandleDB";
 const HANDLE_STORE = "handles";
@@ -53,6 +55,9 @@ export const storeFileHandle = async (
 export const getFileHandle = async (
   key: string
 ): Promise<FileSystemHandle | null> => {
+  // Web 同步按标题读写和删除文件。桌面端不能沿用浏览器保存的共享目录。
+  if (key === "syncDirectory" && isDesktopApp()) return null;
+
   await initDB();
   if (!db) throw new Error("Database not initialized");
 

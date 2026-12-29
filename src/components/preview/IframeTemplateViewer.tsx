@@ -4,6 +4,7 @@ import { useParams } from "@tanstack/react-router";
 import ResumeTemplateComponent from "../templates";
 import { cn } from "../../lib/utils";
 import { normalizeFontFamily } from "@/utils/fonts";
+import { getPreferredLocale } from "@/i18n/runtime";
 import {
   TEMPLATE_PREVIEW_HEIGHT_PX,
   TEMPLATE_PREVIEW_WIDTH_PX,
@@ -20,18 +21,9 @@ const IframeTemplateViewer = () => {
       ? new URLSearchParams(window.location.search)
       : null;
   const localeParam = searchParams?.get("locale");
-  const cookieLocale =
-    typeof document !== "undefined"
-      ? document.cookie
-        .split("; ")
-        .find((row) => row.startsWith("NEXT_LOCALE="))
-        ?.split("=")[1]
-      : null;
   const locale = isTemplatePreviewLocale(localeParam)
     ? localeParam
-    : isTemplatePreviewLocale(cookieLocale)
-      ? cookieLocale
-      : "zh";
+    : getPreferredLocale();
   const isSnapshotMode = searchParams?.get("snapshot") === "1";
 
   const template = useMemo(() => {

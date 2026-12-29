@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "@/i18n/compat/client";
 import { motion } from "framer-motion";
 import { useRouter } from "@/lib/navigation";
+import { isDesktopApp } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TEMPLATES } from "@/config";
 import { useResumeStore } from "@/store/useResumeStore";
@@ -244,7 +245,7 @@ const TemplatesPage = () => {
     const template = DEFAULT_TEMPLATES.find((entry) => entry.id === templateId);
     if (!template) return;
 
-    const resumeId = createResume(templateId);
+    const resumeId = createResume(templateId, isDesktopApp());
     const { resumes, updateResume } = useResumeStore.getState();
     const resume = resumes[resumeId];
 

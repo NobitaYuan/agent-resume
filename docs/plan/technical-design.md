@@ -1,6 +1,6 @@
 # AgentResume 桌面端技术设计
 
-本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。[Windows 验证记录](../research/windows-probe.md)列出了实测环境、复现方法和限制。下文描述目标实现，尚未接管现有 Web 应用的存储和导出。
+本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。[P0 技术验证](../research/windows-probe.md)和 [P1 桌面端验证](../research/desktop-p1.md)分别记录实测范围。P1 已接入桌面入口和本机 PDF，仍沿用编辑器的本地存储。下文的目录服务、SQLite、会话和 Agent 工具为后续目标。
 
 ## 1. 先保住用户已有的工作方式
 
@@ -8,9 +8,9 @@
 
 | 决策 | 采用理由与边界 |
 | --- | --- |
-| Windows 优先，Electron + TypeScript | 在 Windows 上已用真实生产构建验证工作台、中文渲染和单页 PDF。保留现有 React、Zustand、Tiptap 和模板。macOS、Linux 尚未验证。 |
+| Windows 优先，Electron + TypeScript | Windows x64 解包版已验证工作台、中文渲染、带图多页 PDF 和重启。保留现有 React、Zustand、Tiptap 和模板。macOS、Linux 尚未验证。 |
 | 在现有仓库增量开发 | 保留 `src/` 和 Web 构建，新增桌面入口和适配层。暂不迁移整个前端、复制编辑器或拆成多包仓库。新的桌面能力优先在桌面端验收。 |
-| 先沿用 TanStack Start | 生产构建没有通用的 `dist/client/index.html`。用应用协议提供静态文件，将页面请求交给构建产物的 `fetch` 入口。后续根据安装包大小和启动速度再评估纯静态入口。 |
+| 沿用 TanStack Start | Web 构建保留服务端入口。P1 通过[独立配置](../../vite.desktop.config.ts)预渲染 SPA 入口 `_shell.html`，应用协议按路由返回同一份入口文件。打包时只需客户端资源，无需携带上游 Node 服务及其依赖。 |
 | 简历存磁盘，应用记录先选 SQLite | 目录可拷走，任意兼容编辑器都能打开 JSON。会话、快照和索引有事务及查询需求。SQLite 驱动在打包验证后确定，优先试运行时内置实现。 |
 | 先接 ACP v1，保留替换适配器的空间 | 已验证两个指定版本的适配器能在本机发起真实提交。若原生功能差异阻碍 PRD 验收，再按功能评估 Codex app-server 或 Claude Agent SDK。 |
 
@@ -47,7 +47,7 @@ flowchart LR
 
 **启动。** 开发时按需连接本机 Vite。正式版注册[应用协议](https://www.electronjs.org/docs/latest/api/protocol)，首屏进入 `/app/dashboard/resumes`。仅放行受信任的页面和资源路径，解析路径后验证归属。保留所需的本机读取接口，逐一审查上游 API。不得将 `server.mjs` 的默认监听行为直接带进桌面端。渲染进程保持隔离和沙箱，禁止 Node 集成，限制跳转和新窗口，遵循 [Electron 安全建议](https://www.electronjs.org/docs/latest/tutorial/security)。
 
-**发布。** 可先试 electron-builder。开发机上的 `node.exe` 和源码路径仅供探针使用。安装包需验证适配器与 MCP 启动入口可在没有开发环境的机器上运行，子进程可执行文件与 worker、字体等资源都能定位。打包工具和自动更新渠道暂未确定。
+**打包。** P1 使用 [electron-builder](../../scripts/package-desktop.mjs) 生成供本机验证的未签名目录。P1 的主进程只依赖 Electron 与 Node 内置模块。安装包仍需验证适配器与 MCP 启动入口可在没有开发环境的机器上运行，子进程可执行文件与 worker、字体等资源都能定位。签名和自动更新渠道尚未确定。
 
 ## 3. 数据归属与保存
 
@@ -114,7 +114,7 @@ Agent 原生文件操作仍遵循用户配置。优先用原生权限约束正�
 
 ## 5. 导出与隐私
 
-- 常规 PDF 默认走本机打印。复用上游克隆与排版准备，等待字体、图片、分页稳定后在独立打印视图调用 [printToPDF](https://www.electronjs.org/docs/latest/api/web-contents#contentsprinttopdfoptions)。移除所有控制条、高亮和分页辅助线。验证双页、缩放和中文字体后再替换原按钮。
+- 桌面端常规 PDF 使用本机打印。渲染端克隆预览，移除控制条、高亮和分页辅助线。主进程核对窗口与调用帧，打开保存对话框。在独立打印视图等待本地字体和图片就绪，调用 [printToPDF](https://www.electronjs.org/docs/latest/api/web-contents#contentsprinttopdfoptions)，以同目录临时文件写完后再替换目标。取消、失败均不提示保存成功。保留 Web 导出逻辑供上游回归。
 - 手工编辑、JSON 往返和本机 PDF 不依赖模型。首次启用 Agent 时说明远程处理可能性。打开他人准备的目录时留意本地 Harness 的项目配置和 hooks，应用不得默认为用户授权执行任意项目命令。
 - 上游旧文件可能在 `basic.githubKey` 内保存令牌。建议在交给 Agent 前本地检测并提示，提供单独的脱敏副本，保留原件。用户未决定时不要静默把凭据带进新快照或模型上下文。该兼容策略需在开始导入改造前确认。
 - 普通日志只记录阶段、错误类别、耗时等必要信息。测试只用合成数据。应用不主动上传整个目录，不把附件内容当作指令，不复制 Harness 的账号凭据。

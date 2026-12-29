@@ -8,6 +8,7 @@ import {
   IconInterview,
 } from "@/components/shared/icons/SidebarIcons";
 import { usePathname, useRouter } from "@/lib/navigation";
+import { isDesktopApp } from "@/lib/desktop";
 import {
   Sidebar,
   SidebarContent,
@@ -43,6 +44,7 @@ interface MenuItem {
 const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
   const t = useTranslations("dashboard");
   const locale = useLocale();
+  const desktop = isDesktopApp();
   const sidebarItems: MenuItem[] = [
     {
       title: t("sidebar.resumes"),
@@ -54,17 +56,21 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       url: "/app/dashboard/templates",
       icon: IconTemplates,
     },
-    {
-      title: t("sidebar.ai"),
-      url: "/app/dashboard/ai",
-      icon: IconAI,
-    },
+    ...(!desktop
+      ? [
+          {
+            title: t("sidebar.ai"),
+            url: "/app/dashboard/ai",
+            icon: IconAI,
+          },
+        ]
+      : []),
     {
       title: t("sidebar.settings"),
       url: "/app/dashboard/settings",
       icon: IconSettings,
     },
-    ...(locale === "zh"
+    ...(!desktop && locale === "zh"
       ? [
           {
             title: "AI 面试助手",
@@ -108,7 +114,9 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
           className="border-r border-border/40 bg-card/50 backdrop-blur-xl"
         >
           <SidebarHeader className="h-16 flex items-center justify-center border-b border-border/40">
-            <div className="w-full cursor-pointer justify-center flex items-center" onClick={() => router.push(`/${locale}`)}
+            <div
+              className="w-full cursor-pointer justify-center flex items-center"
+              onClick={() => router.push(desktop ? "/app/dashboard/resumes" : `/${locale}`)}
             >
               <Logo
                 className=" hover:opacity-80 transition-opacity"
@@ -116,7 +124,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
               />
               {open && (
                 <span className="font-bold text-lg tracking-tight">
-                  {t("sidebar.appName")}
+                  {desktop ? "AgentResume" : t("sidebar.appName")}
                 </span>
               )}
             </div>

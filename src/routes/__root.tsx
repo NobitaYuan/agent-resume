@@ -16,7 +16,8 @@ import { useEffect, useState } from "react";
 import zhMessages from "@/i18n/locales/zh.json";
 import enMessages from "@/i18n/locales/en.json";
 import { Providers } from "@/app/providers";
-import { getLocaleFromPathname, getPreferredLocale } from "@/i18n/runtime";
+import { getLocaleFromPathname, getPreferredLocale, savePreferredLocale } from "@/i18n/runtime";
+import { isDesktopApp } from "@/lib/desktop";
 import { LOCALE_CHANGE_EVENT } from "@/hooks/useLocaleSwitch";
 import type { Locale } from "@/i18n/config";
 import { ReactGrab } from "@/components/dev/ReactGrab";
@@ -94,7 +95,8 @@ function RootComponent() {
   const messages = locale === "en" ? enMessages : zhMessages;
 
   useEffect(() => {
-    document.cookie = `NEXT_LOCALE=${locale}; path=/; max-age=31536000; SameSite=Lax`;
+    // 桌面端只在用户切换语言时保存，启动时不覆盖已有偏好。
+    if (!isDesktopApp()) savePreferredLocale(locale);
   }, [locale]);
 
   return (

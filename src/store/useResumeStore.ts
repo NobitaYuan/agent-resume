@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createResumePersistence } from "./resumePersistence";
 import { getFileHandle, verifyPermission } from "@/utils/fileSystem";
+import { getPreferredLocale } from "@/i18n/runtime";
 import {
   BasicInfo,
   Education,
@@ -302,13 +303,7 @@ export const useResumeStore = create(
       future: {},
 
       createResume: (templateId = null, isBlank = false) => {
-        const locale =
-          typeof document !== "undefined"
-            ? document.cookie
-                .split("; ")
-                .find((row) => row.startsWith("NEXT_LOCALE="))
-                ?.split("=")[1] || "zh"
-            : "zh";
+        const locale = getPreferredLocale();
 
         let initialResumeData: any;
         if (isBlank) {
@@ -561,14 +556,7 @@ export const useResumeStore = create(
           return "";
         }
 
-        // 获取当前语言环境
-        const locale =
-          typeof document !== "undefined"
-            ? document.cookie
-                .split("; ")
-                .find((row) => row.startsWith("NEXT_LOCALE="))
-                ?.split("=")[1] || "zh"
-            : "zh";
+        const locale = getPreferredLocale();
 
         const duplicatedResume = {
           ...structuredClone(originalResume),

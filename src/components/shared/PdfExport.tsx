@@ -3,6 +3,7 @@ import { useTranslations, useLocale } from "@/i18n/compat/client";
 import { Download, Loader2, ChevronDown, ShieldCheck, Sparkles } from "lucide-react";
 import { useResumeStore } from "@/store/useResumeStore";
 import { Button } from "@/components/ui/button";
+import { isDesktopApp } from "@/lib/desktop";
 import {
   exportResumeAsJson,
   exportResumeAsMarkdown,
@@ -28,7 +29,6 @@ import {
   JsonGlassIcon,
   MarkdownGlassIcon,
 } from "./GlassIcons";
-
 
 const ExportCard = ({
   icon: Icon,
@@ -58,12 +58,13 @@ const ExportCard = ({
   const disabled = isLoading || isDisabled;
 
   return (
-    <div
-      onClick={() => {
-        if (!disabled) onClick();
-      }}
+    <button
+      type="button"
+      aria-label={title}
+      disabled={disabled}
+      onClick={onClick}
       className={cn(
-        "group relative flex flex-col justify-center overflow-hidden rounded-3xl border text-card-foreground transition-all duration-500",
+        "group relative flex flex-col justify-center overflow-hidden rounded-3xl border text-left text-card-foreground transition-all duration-500",
         featured
           ? cn(
               "p-6 pl-[140px] min-h-[144px] shadow-md",
@@ -81,14 +82,14 @@ const ExportCard = ({
     >
       {/* 推荐角标 */}
       {badge && (
-        <div className="absolute top-0 right-0 z-20 inline-flex items-center gap-1 rounded-bl-2xl rounded-tr-3xl bg-gradient-to-r from-rose-500 to-pink-500 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-white shadow-sm pointer-events-none">
+        <span className="absolute top-0 right-0 z-20 inline-flex items-center gap-1 rounded-bl-2xl rounded-tr-3xl bg-gradient-to-r from-rose-500 to-pink-500 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-white shadow-sm pointer-events-none">
           <Sparkles className="w-3 h-3" />
           <span>{badge}</span>
-        </div>
+        </span>
       )}
 
       {/* 顶部内发光高光，增加卡片立体感 */}
-      <div
+      <span
         className={cn(
           "absolute inset-0 rounded-3xl ring-1 ring-inset ring-white/15 pointer-events-none mix-blend-overlay transition-opacity duration-500",
           featured ? "opacity-60 group-hover:opacity-100" : "opacity-0 group-hover:opacity-100"
@@ -96,7 +97,7 @@ const ExportCard = ({
       />
 
       {/* 底部环境光晕，让图标色渗入背景 */}
-      <div className={cn(
+      <span className={cn(
         "absolute inset-0 pointer-events-none transition-opacity duration-500 bg-gradient-to-r to-transparent",
         disabled
           ? "opacity-50"
@@ -107,17 +108,17 @@ const ExportCard = ({
       )} />
 
       {/* 调整后的图标层：完全收入卡片内部，尺寸克制 */}
-      <div className={cn(
+      <span className={cn(
         "absolute left-6 top-1/2 -translate-y-1/2 transition-transform duration-500 will-change-transform drop-shadow-xl pointer-events-none",
         featured ? "w-[100px] h-[100px]" : "w-24 h-24",
         disabled ? "-rotate-6 scale-[1.05] opacity-80" : "-rotate-6 group-hover:scale-[1.1] group-hover:-rotate-3"
       )}>
         <Icon className="w-full h-full object-contain" isLoading={isLoading} />
-      </div>
+      </span>
 
       {/* 文本内容说明 */}
-      <div className="relative z-10 flex flex-col pointer-events-none">
-        <h3
+      <span className="relative z-10 flex flex-col pointer-events-none">
+        <span
           className={cn(
             "mb-1.5 tracking-tight transition-colors",
             badge && "pr-14",
@@ -127,8 +128,8 @@ const ExportCard = ({
           )}
         >
           {title}
-        </h3>
-        <p
+        </span>
+        <span
           className={cn(
             "text-[13px] leading-relaxed transition-colors",
             featured
@@ -137,9 +138,9 @@ const ExportCard = ({
           )}
         >
           {description}
-        </p>
-      </div>
-    </div>
+        </span>
+      </span>
+    </button>
   );
 };
 
@@ -160,6 +161,7 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
   );
   const t = useTranslations("pdfExport");
   const locale = useLocale();
+  const desktopPdf = isDesktopApp();
   const tBasicField = useTranslations("workbench.basicPanel.basicFields");
 
   const handleExport = async () => {
@@ -327,29 +329,34 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 relative">
             <ExportCard
               icon={PdfGlassIcon}
-              title={t("button.exportPdf")}
-              description={t("modal.pdfDesc")}
+              title={desktopPdf ? "PDF" : t("button.exportPdf")}
+              description={t(desktopPdf ? "modal.localPdfDesc" : "modal.pdfDesc")}
               isLoading={isExporting}
               isDisabled={isLoading}
               onClick={handleExport}
               featured
               badge={t("modal.recommended")}
-              featuredClass="border-rose-500/35 dark:border-rose-400/35 bg-gradient-to-br from-rose-500/[0.06] via-card to-card ring-1 ring-rose-500/15 dark:ring-rose-400/15"
+              featuredClass={cn(
+                "border-rose-500/35 dark:border-rose-400/35 bg-gradient-to-br from-rose-500/[0.06] via-card to-card ring-1 ring-rose-500/15 dark:ring-rose-400/15",
+                desktopPdf && "md:col-span-2"
+              )}
               bgGradientClass="from-rose-500/12 dark:from-rose-500/22"
               hoverBorderClass="hover:border-rose-500/55 hover:ring-rose-500/30"
             />
-            <ExportCard
-              icon={PrintGlassIcon}
-              title={t("button.print")}
-              description={t("modal.printDesc")}
-              isLoading={isPrinting}
-              isDisabled={isLoading}
-              onClick={handlePrint}
-              featured
-              featuredClass="border-sky-500/30 dark:border-sky-400/30 bg-gradient-to-br from-sky-500/[0.05] via-card to-card ring-1 ring-sky-500/10 dark:ring-sky-400/15"
-              bgGradientClass="from-sky-500/12 dark:from-sky-500/22"
-              hoverBorderClass="hover:border-sky-500/50 hover:ring-sky-500/25"
-            />
+            {!desktopPdf && (
+              <ExportCard
+                icon={PrintGlassIcon}
+                title={t("button.print")}
+                description={t("modal.printDesc")}
+                isLoading={isPrinting}
+                isDisabled={isLoading}
+                onClick={handlePrint}
+                featured
+                featuredClass="border-sky-500/30 dark:border-sky-400/30 bg-gradient-to-br from-sky-500/[0.05] via-card to-card ring-1 ring-sky-500/10 dark:ring-sky-400/15"
+                bgGradientClass="from-sky-500/12 dark:from-sky-500/22"
+                hoverBorderClass="hover:border-sky-500/50 hover:ring-sky-500/25"
+              />
+            )}
             <ExportCard
               icon={PdfGlassIcon}
               title={t("button.exportLongPagePdf")}
@@ -396,7 +403,7 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
           <div className="mt-6 flex items-center gap-2 p-3 sm:px-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-100 dark:border-emerald-500/20 text-emerald-600 dark:text-emerald-400">
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <p className="text-[13px] font-medium">
-              {t("modal.privacyNotice")}
+              {t(desktopPdf ? "modal.localPrivacy" : "modal.privacyNotice")}
             </p>
           </div>
         </div>

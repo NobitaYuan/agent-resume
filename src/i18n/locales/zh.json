@@ -298,6 +298,7 @@
     "settings": {
       "title": "设置",
       "description": "管理系统外观偏好与本地简历数据存储备份。",
+      "desktopCredits": "AgentResume 基于 Magic Resume（魔方简历）开发。",
       "appearance": {
         "title": "外观",
         "description": "选择你喜欢的浅色或深色界面风格。",
@@ -644,6 +645,8 @@
     "modal": {
       "title": "导出简历",
       "subtitle": "选择您希望导出简历的格式",
+      "localPdfDesc": "按 A4 纸张分页，保留可选取的文字和链接，适合投递和打印。",
+      "localPrivacy": "PDF 在本机生成，无需上传简历。",
       "recommended": "推荐",
       "pdfDesc": "高精度渲染，100% 还原格式，投递首选。因免费服务资源有限，高峰期可能较慢或导出失败，可错峰或使用右侧 PDF(备份)。",
       "longPagePdfDesc": "将整份简历渲染为图片，生成自定义高度的单页 PDF。适合在线预览和分享，不适合打印、复制文字或 ATS 解析。",

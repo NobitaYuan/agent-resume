@@ -17,10 +17,12 @@ import {
 import { useResumeStore } from "@/store/useResumeStore";
 import { syncResumesFromDirectory } from "@/utils/resumeFileSync";
 import { cn } from "@/lib/utils";
+import { isDesktopApp } from "@/lib/desktop";
 import ThemeSettings from "./ThemeSettings";
 import LanguageSettings from "./LanguageSettings";
 
 const SettingsPage = () => {
+  const desktop = isDesktopApp();
   const [directoryHandle, setDirectoryHandle] =
     useState<FileSystemDirectoryHandle | null>(null);
   const [folderPath, setFolderPath] = useState<string>("");
@@ -30,6 +32,7 @@ const SettingsPage = () => {
   );
 
   useEffect(() => {
+    if (desktop) return;
     const loadSavedConfig = async () => {
       try {
         const handle = await getFileHandle("syncDirectory");
@@ -48,7 +51,7 @@ const SettingsPage = () => {
     };
 
     loadSavedConfig();
-  }, []);
+  }, [desktop]);
 
   const handleSelectDirectory = async () => {
     try {
@@ -105,7 +108,10 @@ const SettingsPage = () => {
           </div>
         </div>
 
-        <section className="rounded-2xl border border-border/80 bg-white/90 p-6 shadow-[0_1px_2px_rgba(28,28,24,0.03),0_6px_20px_rgba(28,28,24,0.02)] dark:bg-card">
+        {desktop && (
+          <p className="text-sm text-muted-foreground">{t("dashboard.settings.desktopCredits")}</p>
+        )}
+        {!desktop && <section className="rounded-2xl border border-border/80 bg-white/90 p-6 shadow-[0_1px_2px_rgba(28,28,24,0.03),0_6px_20px_rgba(28,28,24,0.02)] dark:bg-card">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-3.5">
               <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary/70 text-foreground">
@@ -202,7 +208,7 @@ const SettingsPage = () => {
               </div>
             </div>
           </div>
-        </section>
+        </section>}
       </div>
     </div>
   );

@@ -297,6 +297,7 @@
     "settings": {
       "title": "Settings",
       "description": "Manage workspace appearance and local resume backup settings.",
+      "desktopCredits": "AgentResume is based on Magic Resume.",
       "appearance": {
         "title": "Appearance",
         "description": "Choose a light or dark look for your workspace.",
@@ -643,6 +644,8 @@
     "modal": {
       "title": "Export Resume",
       "subtitle": "Select the format you want to export your resume",
+      "localPdfDesc": "Save a paginated A4 PDF with selectable text and links for applications and printing.",
+      "localPrivacy": "The PDF is generated on this device without uploading your resume.",
       "recommended": "Recommended",
       "pdfDesc": "High-precision rendering with 100% format accuracy, ideal for applications. Due to limited free server resources, it may be slow or fail at peak times—try off-peak or use Browser Print.",
       "longPagePdfDesc": "Renders the entire resume as an image in a custom-height, single-page PDF. Best for online preview and sharing; not recommended for printing, text selection, or ATS parsing.",
