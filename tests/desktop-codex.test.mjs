@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { AgentHistory } from "../build/desktop/main/agent-history.cjs";
 import { AgentThreads } from "../build/desktop/main/agent-threads.cjs";
+import { readCodexHistory } from "../build/desktop/main/codex-driver.cjs";
 import { ResumeLibrary } from "../build/desktop/main/library.cjs";
 import { official } from "../build/desktop/main/files.cjs";
 
@@ -41,6 +43,7 @@ async function setup(t) {
   const history = new AgentHistory(db);
   const workspaces = [];
   const snapshots = [];
+  const launches = [];
   const env = {
     SystemRoot: process.env.SystemRoot, TEST_MCP_SCRIPT: script,
     TEST_INTERRUPT_RESULT: interrupt, TEST_RELEASE_APPROVAL: join(dir, "release-approval"),
@@ -57,16 +60,125 @@ async function setup(t) {
   function open(protocol = "codex") {
     const workspace = new AgentThreads(record.bindingId, {
       library, history, script,
-      launch: async () => protocol === "codex"
-        ? { protocol, command: process.execPath, args: [server], env }
-        : { command: process.execPath, args: [legacy, "codex"], env },
+      launch: async provider => {
+        launches.push(provider);
+        return protocol === "codex"
+          ? { protocol, command: process.execPath, args: [server], env }
+          : { command: process.execPath, args: [legacy, "codex"], env };
+      },
       emit: state => snapshots.push(structuredClone(state)),
     });
     workspaces.push(workspace);
     return workspace;
   }
-  return { record, library, history, open, interrupt, snapshots, env };
+  return { db, record, library, history, open, interrupt, snapshots, launches, env };
 }
+
+async function legacyActivity(t) {
+  const context = await setup(t);
+  const { db, env, open, history, record } = context;
+  env.TEST_ACTIVITY_LOG = join(dirname(db), "activity.log");
+  const first = open();
+  const chat = first.session();
+  chat.start("codex", "查看活动");
+  await phase(chat, "ready");
+  const { bindingId } = record;
+  const { threadId } = chat.state;
+  const saved = history.load(bindingId, threadId).messages;
+  const native = history.native(bindingId, "codex", threadId);
+  const script = "Get-Content -LiteralPath 'C:\\Users\\Example\\AgentResume\\项目 复盘.md' -Encoding UTF8";
+  assert.deepEqual(saved, chat.state.messages);
+  assert.deepEqual(saved.map(row => row.text), ["查看活动", "先查看项目复盘。", "执行命令", "已查看项目复盘。"]);
+  assert.deepEqual(saved.map(row => row.activity), [
+    { provider: "codex", kind: "turn", durationMs: 80000,
+      agents: [{ id: "review-1", label: "Interview review", status: "done" }] },
+    { provider: "codex", kind: "commentary" },
+    { provider: "codex", kind: "command", label: script, durationMs: 153,
+      command: 'powershell.exe -NoProfile -Command "' + script + '"' },
+    { provider: "codex", kind: "answer" },
+  ]);
+  assert.equal(saved[2].status, "done");
+  await first.close();
+
+  // Simulate the old schema after migration. Keep the IDs, text and native binding intact.
+  const legacyDb = new DatabaseSync(db);
+  try {
+    const result = legacyDb.prepare("UPDATE agent_messages SET activity=NULL WHERE bindingId=? AND threadId=?")
+      .run(bindingId, threadId);
+    assert.equal(result.changes, saved.length);
+  } finally {
+    legacyDb.close();
+  }
+  const original = saved.map(({ activity, ...row }) => row);
+  const methods = async () => (await readFile(env.TEST_ACTIVITY_LOG, "utf8")).trim().split("\n");
+  return { ...context, bindingId, threadId, saved, native, original, methods };
+}
+
+test("Codex activity persists and reconnect backfills legacy rows once without replaying a prompt", async t => {
+  const { open, history, bindingId, threadId, native, saved, original, methods, snapshots } = await legacyActivity(t);
+  const restored = open();
+  const session = restored.session();
+  assert.deepEqual(session.state.messages, original);
+  session.start("codex");
+  await phase(session, "ready");
+  assert.deepEqual(session.state.messages, saved);
+  assert.deepEqual(history.load(bindingId, threadId).messages, saved);
+  assert.deepEqual(history.native(bindingId, "codex", threadId), native);
+  await restored.close();
+
+  const again = open().session();
+  again.start("codex");
+  await phase(again, "ready");
+  assert.deepEqual(again.state.messages, saved);
+  assert.deepEqual(await methods(), [
+    "initialize", "thread/start", "turn/start", "initialize", "thread/resume", "thread/turns/list",
+    "initialize", "thread/resume",
+  ]);
+  assert.doesNotMatch(JSON.stringify(snapshots), /虚构的原始输出|历史回放|错误线程/);
+});
+
+for (const action of ["view", "select"]) {
+  test(`Codex ${action} enriches an idle thread once without reconnecting or submitting another prompt`, async t => {
+    const { open, history, bindingId, threadId, native, saved, original, methods, snapshots, launches } =
+      await legacyActivity(t);
+    if (action === "select") history.create(bindingId, "claude");
+    const order = history.list(bindingId);
+    const workspace = open();
+    snapshots.length = 0;
+    const initial = action === "select" ? workspace.select(threadId) : workspace.view();
+    assert.equal(initial.phase, "idle");
+    assert.equal(initial.threadId, threadId);
+    assert.deepEqual(initial.messages, original, "local rows are available immediately");
+    if (action === "view") workspace.view();
+    await until(() => snapshots.some(snapshot => snapshot.revision > initial.revision &&
+      snapshot.threadId === threadId && snapshot.messages.some(row => row.activity?.command)),
+    () => "An updated idle snapshot with the original command never reached the renderer");
+    assert.ok(snapshots.every(state => state.phase === "idle" && !state.toolReady));
+    assert.deepEqual(workspace.view().messages, saved);
+    assert.deepEqual(history.load(bindingId, threadId).messages, saved);
+    assert.deepEqual(history.native(bindingId, "codex", threadId), native);
+    assert.deepEqual(history.list(bindingId), order);
+    await workspace.close();
+    const reopened = open();
+    assert.deepEqual(reopened.view().messages, saved);
+    await reopened.close();
+    assert.deepEqual(launches, ["codex", "codex"], "one live turn and one history reader");
+    assert.deepEqual(await methods(), [
+      "initialize", "thread/start", "turn/start", "initialize", "thread/read", "thread/turns/list",
+    ]);
+  });
+}
+
+test("Codex history reader rejects another working directory before requesting the transcript", async t => {
+  const { native, env, original, methods } = await legacyActivity(t);
+  const launch = { protocol: "codex", command: process.execPath, args: [server], env };
+  const result = await readCodexHistory(launch, dirname(native.directory), native.sessionId, original,
+    new AbortController().signal);
+  assert.equal(result, undefined);
+  assert.deepEqual(await methods(), [
+    "initialize", "thread/start", "turn/start", "initialize", "thread/read",
+  ]);
+});
 
 test("Codex streams text once, ignores foreign and late events and resumes the same native thread", async t => {
   const { open, record, history, library, snapshots } = await setup(t);

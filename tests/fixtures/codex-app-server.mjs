@@ -3,13 +3,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { relative } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
 const cwd = process.cwd();
+const activityLog = process.env.TEST_ACTIVITY_LOG;
 const model = "offline-model";
 const developerInstructions = "保留虚构的原生业务规则";
 const send = packet => process.stdout.write(JSON.stringify(packet) + "\n");
@@ -67,11 +68,12 @@ const commit = description => callMcp("tools/call", {
 
 function finish(status = "completed") {
   turn = { ...turn, status, completedAt: Math.floor(Date.now() / 1000) };
+  if (activityLog) writeFileSync(activityLog + ".turn", JSON.stringify({ threadId, cwd, turn }));
   notify("turn/completed", { threadId, turn });
 }
 
-async function answer(first, second) {
-  const item = { type: "agentMessage", id: randomUUID(), phase: "final_answer", text: "" };
+async function answer(first, second, phase = "final_answer") {
+  const item = { type: "agentMessage", id: randomUUID(), phase, text: "" };
   const ids = { threadId, turnId: turn.id };
   notify("item/started", { ...ids, item, startedAtMs: Date.now() });
   const delta = text => notify("item/agentMessage/delta", { ...ids, itemId: item.id, delta: text });
@@ -81,7 +83,32 @@ async function answer(first, second) {
   item.text = first + second;
   turn.items.push(item);
   notify("item/completed", { ...ids, item, completedAtMs: Date.now() });
-  finish();
+  if (phase === "final_answer") finish();
+}
+
+async function activity(input) {
+  const ids = { threadId, turnId: turn.id };
+  turn.items.push({ type: "userMessage", id: randomUUID(), content: input });
+  await answer("先查看", "项目复盘。", "commentary");
+  for (const kind of ["started", "completed"]) {
+    const event = {
+      type: "subAgentActivity", id: randomUUID(), agentThreadId: "review-1",
+      agentPath: "/root/interview_review", kind, model: null, reasoningEffort: null,
+    };
+    turn.items.push(event);
+    notify("item/completed", { ...ids, item: event });
+  }
+  const item = {
+    type: "commandExecution", id: randomUUID(), cwd, source: "agent", commandActions: [],
+    command: "powershell.exe -NoProfile -Command \"Get-Content -LiteralPath 'C:\\Users\\Example\\AgentResume\\项目 复盘.md' -Encoding UTF8\"",
+    status: "inProgress", exitCode: null, durationMs: null, aggregatedOutput: null,
+  };
+  notify("item/started", { ...ids, item });
+  Object.assign(item, { status: "completed", exitCode: 0, durationMs: 153, aggregatedOutput: "虚构的原始输出" });
+  turn.items.push(item);
+  notify("item/completed", { ...ids, item });
+  turn.durationMs = 80000;
+  await answer("已查看", "项目复盘。");
 }
 
 function requestApproval(file = "review.md") {
@@ -117,6 +144,9 @@ async function handle({ method, params, id, result }) {
     assert.notEqual(id, resolvedRequestId, "a resolved server request must not receive another response");
     if (approval && id === approval.id && result?.decision !== "cancel") await decision(result?.decision);
     return;
+  }
+  if (activityLog && ["initialize", "thread/start", "thread/resume", "thread/read", "thread/turns/list", "turn/start"].includes(method)) {
+    await appendFile(activityLog, method + "\n");
   }
   switch (method) {
     case "initialize":
@@ -171,6 +201,28 @@ async function handle({ method, params, id, result }) {
         instructionSources: [], activePermissionProfile: null, serviceTier: null,
       });
     }
+    case "thread/read": {
+      assert.ok(initialized);
+      assert.equal(threadId, undefined);
+      assert.equal(mcp, undefined);
+      const saved = JSON.parse(await readFile(activityLog + ".turn", "utf8"));
+      assert.deepEqual(params, { threadId: saved.threadId, includeTurns: false });
+      threadId = saved.threadId;
+      return reply({ thread: {
+        id: threadId, sessionId: randomUUID(), status: { type: "notLoaded" }, cwd: saved.cwd, turns: [],
+      } });
+    }
+    case "thread/turns/list": {
+      if (!activityLog) return reply({ data: [], nextCursor: null });
+      assert.ok(resumed || (threadId && !mcp));
+      assert.equal(params.threadId, threadId);
+      assert.equal(params.sortDirection, "desc");
+      assert.equal(params.limit, 2);
+      assert.equal(params.itemsView, "full");
+      const saved = JSON.parse(await readFile(activityLog + ".turn", "utf8"));
+      assert.equal(saved.threadId, threadId);
+      return reply({ data: [saved.turn], nextCursor: null });
+    }
     case "turn/start": {
       assert.equal(params.threadId, threadId);
       const previous = turn;
@@ -190,6 +242,7 @@ async function handle({ method, params, id, result }) {
         notify("turn/completed", { threadId, turn: previous });
       }
       const text = params.input.filter(input => input.type === "text").map(input => input.text).join("");
+      if (text.endsWith("查看活动")) return activity(params.input);
       if (text.endsWith("撤回可见内容")) {
         const ids = { threadId, turnId: turn.id };
         const itemId = randomUUID();

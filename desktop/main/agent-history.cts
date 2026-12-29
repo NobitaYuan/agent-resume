@@ -1,9 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentMessage, AgentProvider, AgentThread } from "../bridge.cjs";
+import type { AgentActivity, AgentMessage, AgentProvider, AgentThread } from "../bridge.cjs";
 import { FileProblem } from "./files.cjs";
+import { readCodexActivity } from "./codex-activity.cjs";
 
 type ThreadInfo = Omit<AgentThread, "phase">;
+
+// Older rows have no activity. A malformed optional label must not prevent
+// opening the conversation, or leak arbitrary JSON fields over IPC.
+function readActivity(raw: unknown, provider: AgentProvider): AgentActivity | undefined {
+  if (typeof raw !== "string") return;
+  try {
+    if (provider === "codex") return readCodexActivity(JSON.parse(raw));
+  } catch { return; }
+}
 
 function titleFor(text: string) {
   const chars = Array.from(text.trim().replace(/\s+/g, " "));
@@ -65,7 +75,7 @@ export class AgentHistory {
       );
       CREATE TABLE IF NOT EXISTS agent_messages (
         seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, bindingId TEXT NOT NULL, threadId TEXT NOT NULL,
-        provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, toolDetail TEXT,
+        provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, toolDetail TEXT, activity TEXT,
         FOREIGN KEY(bindingId,threadId) REFERENCES agent_threads(bindingId,id)
       );
       CREATE INDEX IF NOT EXISTS agent_messages_thread ON agent_messages(bindingId,threadId,seq);
@@ -79,6 +89,9 @@ export class AgentHistory {
     `);
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_messages') WHERE name='toolDetail'").get()) {
       this.db.exec("ALTER TABLE agent_messages ADD COLUMN toolDetail TEXT");
+    }
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_messages') WHERE name='activity'").get()) {
+      this.db.exec("ALTER TABLE agent_messages ADD COLUMN activity TEXT");
     }
     if (!messages && !sessions) return;
 
@@ -171,12 +184,14 @@ export class AgentHistory {
   load(bindingId: string, threadId = this.current(bindingId)) {
     const { provider } = this.thread(bindingId, threadId);
     const rows = this.db.prepare(`
-      SELECT id,role,text,status,toolDetail FROM agent_messages WHERE bindingId=? AND threadId=? ORDER BY seq
-    `).all(bindingId, threadId) as unknown as AgentMessage[];
-    const messages: AgentMessage[] = rows.map(({ id, role, text, status, toolDetail }) => ({
-      id, role, text, status: status === "running" ? "unconfirmed" : status ?? undefined,
-      ...(role === "tool" && toolDetail ? { toolDetail } : {}),
-    }));
+      SELECT id,provider,role,text,status,toolDetail,activity FROM agent_messages WHERE bindingId=? AND threadId=? ORDER BY seq
+    `).all(bindingId, threadId) as unknown as (Omit<AgentMessage, "activity"> & { provider: AgentProvider; activity: string | null })[];
+    const messages: AgentMessage[] = rows.map(({ id, provider, role, text, status, toolDetail, activity }) => {
+      const display = readActivity(activity, provider);
+      return { id, provider, role, text, status: status === "running" ? "unconfirmed" : status ?? undefined,
+        ...(role === "tool" && toolDetail ? { toolDetail } : {}), ...(display && { activity: display }),
+      };
+    });
     return { messages, provider: provider as AgentProvider | null };
   }
 
@@ -185,16 +200,30 @@ export class AgentHistory {
     this.transaction(() => {
       this.thread(bindingId, threadId);
       requireChange(this.db.prepare(`
-        INSERT INTO agent_messages(id,bindingId,threadId,provider,role,text,status,toolDetail) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET text=excluded.text,status=excluded.status,toolDetail=excluded.toolDetail
+        INSERT INTO agent_messages(id,bindingId,threadId,provider,role,text,status,toolDetail,activity) VALUES(?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET text=excluded.text,status=excluded.status,toolDetail=excluded.toolDetail,activity=excluded.activity
         WHERE bindingId=excluded.bindingId AND threadId=excluded.threadId
           AND provider=excluded.provider AND role=excluded.role
       `).run(id, bindingId, threadId, provider, role, text, status ?? null,
-        role === "tool" ? message.toolDetail ?? null : null).changes);
+        role === "tool" ? message.toolDetail ?? null : null, message.activity ? JSON.stringify(message.activity) : null).changes);
       this.db.prepare(`
         UPDATE agent_threads SET provider=?, updatedAt=?, title=CASE WHEN title='' THEN ? ELSE title END
         WHERE bindingId=? AND id=?
       `).run(provider, this.timestamp(bindingId), role === "user" ? titleFor(text) : "", bindingId, threadId);
+    });
+  }
+
+  // Updating display metadata cannot change thread order, transcript text or save receipts.
+  fillActivity(bindingId: string, threadId: string, updates: Map<string, AgentActivity>) {
+    this.transaction(() => {
+      const update = this.db.prepare(`
+        UPDATE agent_messages SET activity=? WHERE bindingId=? AND threadId=? AND provider=? AND id=?
+          AND (activity IS NULL OR (role='user' AND json_valid(activity)
+            AND json_extract(activity,'$.kind')='turn' AND json_type(activity,'$.agents') IS NULL))
+      `);
+      for (const [id, activity] of updates) {
+        update.run(JSON.stringify(activity), bindingId, threadId, activity.provider, id);
+      }
     });
   }
 

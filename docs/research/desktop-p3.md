@@ -45,13 +45,25 @@ P3 先打通一条路径。用户在简历 A 中发消息，Agent 读取目录�
 - [T3 Code 的 Codex 启动](https://github.com/pingdotgg/t3code/blob/636bf301da9a48f3c2ae52706241224857d2b353/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L2453-L2508)和 [Claude 工具预设](https://github.com/pingdotgg/t3code/blob/636bf301da9a48f3c2ae52706241224857d2b353/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L17464-L17508)分别处理运行目录、配置与工具。[自动审核拒绝](https://github.com/pingdotgg/t3code/blob/636bf301da9a48f3c2ae52706241224857d2b353/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L7004-L7015)通过目标 ID 关联到原命令。[ACP 收尾逻辑](https://github.com/pingdotgg/t3code/blob/636bf301da9a48f3c2ae52706241224857d2b353/packages/provider-acp/src/server/adapter.ts#L10973-L10990)单独处理被中断的工具。
 - [Orca 的原生配置](https://github.com/stablyai/orca/blob/056eb1870b97a90530789720b380fb3398a02f19/src/main/codex/structured/launch/codex-structured-launch-resolution.ts#L237-L305)避开同名 MCP，选择沿用用户设置时不覆盖原权限。[审核拒绝提示](https://github.com/stablyai/orca/blob/056eb1870b97a90530789720b380fb3398a02f19/src/renderer/src/components/native-chat/messages/notices/NativeChatAutoReviewDenialRow.tsx#L17-L56)可展开查看原因。[一次性批准重试](https://github.com/stablyai/orca/blob/056eb1870b97a90530789720b380fb3398a02f19/src/main/codex/structured/session-lifecycle/codex-auto-review-approval.ts#L4-L15)要求原会话与原生接口。AgentResume 暂未提供这一操作，已拒绝的审核不会自动转成授权请求。
 
-**AgentResume 的处理。** Codex 事件与 ACP 更新共用[工具状态转换](../../desktop/main/agent-tools.cts)，区分失败、拒绝、中断和未确认。关联到同一工具的拒绝只记一次，审核通过本身不代表命令执行成功。历史保留受限长度的工具标题、脱敏原因或退出码，不保存完整工具输入输出。旧记录缺少原因时不推断。正常回合结束仍无结果的工具标为未确认，明确停止时标为中断。[工具记录](../../src/components/agent/AgentToolActivity.tsx)按连续调用分组，默认收起，待用户操作的权限请求、简历保存回执和会话错误单独显示。
+**工具状态。** Codex 事件与 ACP 更新共用[工具状态转换](../../desktop/main/agent-tools.cts)，区分失败、拒绝、中断和未确认。关联到同一工具的拒绝只记一次，审核通过本身不代表命令执行成功。正常回合结束仍无结果的工具标为未确认，明确停止时标为中断。历史保留已知的失败原因或退出码。权限请求、简历保存回执和会话错误单独显示。
+
+## 对话中的执行过程
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/c9992461e0b3eed76e9eaf8eaf6427793cede059/apps/web/src/session-logic.ts#L410-L418) 同时保留命令和原始输入。[Orca](https://github.com/stablyai/orca/blob/fd450c0c9107e5b8400520b271dc423907b82322/src/shared/native-chat/tools/native-chat-command-row.ts#L26-L58) 为单行预览单独生成短标题。[展开行](https://github.com/stablyai/orca/blob/fd450c0c9107e5b8400520b271dc423907b82322/src/renderer/src/components/native-chat/tools/lines/NativeChatToolLine.tsx#L62-L74)仍能看到命令原文。
+
+- [对话组件](../../src/components/agent/timeline/Conversation.tsx)按每轮消息记录的 Agent 选择展示组件。消息正文、保存回执与错误共用[基础组件](../../src/components/agent/timeline/SharedTurn.tsx)。Claude Code 和缺少详情的旧记录沿用[通用工具记录](../../src/components/agent/AgentToolActivity.tsx)。切换输入框中的 Agent 不会改变历史消息的样式。
+- [Codex 回合](../../src/components/agent/timeline/codex/CodexTurn.tsx)用原生耗时标记处理过程，实时会话未返回耗时时用本轮实测时间。收起时仅隐藏标为 `commentary` 的进度说明和工具行。最终答复、未分类文字和保存结果继续显示。
+- [命令和技能](../../src/components/agent/timeline/codex/CodexTools.tsx)按事件顺序展示。连续命令默认折叠，展开后逐行显示简短命令，再点单行查看原文。遇到文字、技能或其他工具就结束分组。[技能识别](../../desktop/main/codex-activity.cts)依据读取 `SKILL.md` 的操作，状态来自这次读取。仅在输入中指定技能不会显示为已完成。
+- Codex 的 `subAgentActivity` 按子线程 ID 合并启动、交互、中断和完成事件，用 `agentPath` 的末段生成显示名称。子 Agent 单独显示在命令组前，不计入命令条数，也不会把同一轮连续命令拆开。实时事件和历史读取使用相同的处理逻辑。
+- Codex 的 `command` 原文保存在本地会话库，包括路径、参数、管道和换行。行内预览可去掉已识别的 Shell 启动参数并截短首行，原文不作替换。命令本身可能包含私密数据。诊断日志不记录命令原文，展示字段不收集终端输出、文件补丁或 MCP 参数。
 
 ## 历史会话与原生恢复
 
-- 右侧「历史会话」按当前简历列出 AgentResume 记录的对话。可按首条用户消息生成的标题或 Agent 名称搜索。选择时只读本地历史，连接或发送时再启动对应的 Agent。新对话共享当前简历文件，单独保存消息与各 Agent 的原生绑定。旧版只有一条时间线，升级时整条迁入，不能推断旧的分界。
+- 右侧「历史会话」按当前简历列出 AgentResume 记录的对话。可按首条用户消息生成的标题或 Agent 名称搜索。选择时立即展示本地历史。若当前原生上下文存在缺少展示详情的旧工具记录，后台通过本机 Codex App Server 只读补全。新对话共享当前简历文件，单独保存消息与各 Agent 的原生绑定。旧版只有一条时间线，升级时整条迁入，不能推断旧的分界。
 - [AgentThreads](../../desktop/main/agent-threads.cts) 记录选中项和各对话的运行状态。消息、授权、停止和设置操作都带上发起时的对话 ID。切换不会中断后台任务或抢回焦点。草稿按简历和对话分开保存在窗口内存，关闭应用后不恢复。参考 [T3 Code 的原生绑定](https://github.com/pingdotgg/t3code/blob/2c71ea4dcfba198eb8d1d4dd2d9ffb1676811e22/apps/server/src/persistence/Migrations/OrchestrationV2/ProviderSessionBindings.ts#L7-L24)、[草稿隔离](https://github.com/pingdotgg/t3code/blob/2c71ea4dcfba198eb8d1d4dd2d9ffb1676811e22/apps/web/src/composerDraftStore.ts#L1804-L1825)和 [Orca 的历史范围](https://github.com/stablyai/orca/blob/1e5e0bc07fc3d2a495250322cb5b7086e617caf0/src/renderer/src/components/native-chat/native-chat-session-history-scope.ts#L3-L8)。
 - 先等待旧进程退出并核对目录身份。Codex 新对话使用 `thread/start`，已有绑定使用 `thread/resume`。旧版 Codex ACP 保存的原生 ID 就是 `thread.id`，可直接复用。恢复时指定 `excludeTurns`，面板从本地记录还原历史，避免重复回放。线程被占用时先在原客户端断开连接，再重试。已发送过消息的线程无法恢复时保留原绑定，由用户决定继续方式。不会静默切回 ACP 或重发消息。
+- 打开或选择旧会话时，[历史读取](../../desktop/main/codex-driver.cts)仅初始化临时只读客户端，用 `thread/read` 核对原生线程 ID 和工作目录。不会调用 `thread/resume`、挂载简历 MCP 或启动模型回合。关闭应用、变更目录或主动连接会取消这次读取。主动重连时仍可补全缺失记录。
+- [历史补全](../../desktop/main/codex-history.cts)通过 `thread/turns/list` 每页读取两轮，翻页预算为 6 秒。仅当双方的提问、回答和工具顺序能唯一对应时，才补写展示字段。遇到重复、超时或接口不可用时保留原记录。此过程不重发消息、不执行工具、不改变会话顺序。
 - Claude Code 优先使用 `session/resume`，未声明支持或返回方法不存在时才改用可用的 `session/load`。忽略恢复期间的旧消息与工具回放。参考 [T3 Code 的 ACP 恢复分支](https://github.com/pingdotgg/t3code/blob/2c71ea4dcfba198eb8d1d4dd2d9ffb1676811e22/packages/provider-acp/src/server/AcpSessionRuntime.ts#L1098-L1140)。
 - 明确选择「依据历史继续」后，在同一条本地对话中建立新的原生上下文。下一条普通消息携带近期问答文字，最多 12 条、合计约 8000 字符。跳过工具、系统提示、未回答的问题、斜杠命令及其回复。选择此项本身不发消息。此前因恢复失败而未发出的原话可以在输入框确认后再发送。
 
@@ -112,6 +124,10 @@ P3 先打通一条路径。用户在简历 A 中发消息，Agent 读取目录�
 引入历史会话后，Windows 解包版通过全部 81 项桌面测试。Codex 和 Claude Code 分别通过真实适配器的空会话重启重连测试，未发送模型请求。原生会话占用、恢复方法回退、历史移交和并行授权用离线适配器验证。桌面测试通过临时用户目录检查草稿与搜索、重启后选中项和消息归属。上表中的真实编辑结果来自前一轮验证。
 
 调整 Windows 启动环境和工具记录后，解包版通过 85 项桌面离线测试，覆盖审核关联、未确认状态、停止、历史升级、分组折叠及独立授权入口。两款真实 Agent 均通过空会话连接与重启检查。另用真实 Codex CLI 的只读命令接口验证了文件读取。本次未发送模型请求，工具状态与审批的界面用例使用模拟事件。
+
+本轮对话展示变更通过 115 项离线测试和 4 项 Windows 解包版界面测试。使用虚构数据验证了单行预览与原始命令、工具分组、技能读取、子 Agent 事件合并、实时分组时保留已展开的命令详情、收起过程后保留回执和答复、Claude Code 通用样式与旧记录兼容。模拟 App Server 覆盖了打开、切换和重连时的补全流程，以及目录不匹配时停止读取。
+
+在 Windows 解包版中另行打开一条已有的本机历史。确认未连接时就能自动显示原生耗时、子 Agent 状态和命令组，展开后可查看单条原始命令。核对了补写后的会话消息数和简历版本数，未发送模型消息或重新执行历史命令。
 
 ## 当前边界
 

@@ -13,6 +13,12 @@ with existing ACP-era IDs, concurrent chats, approvals, cancellation and late
 writes. The [event tests](desktop-codex-events.test.mjs) check streamed output,
 tool status and permission requests. The [settings tests](desktop-codex-settings.test.mjs)
 check model capabilities, managed restrictions and turn overrides.
+The [activity tests](desktop-codex-activity.test.mjs) check command previews
+and exact shell input. The [history tests](desktop-codex-history.test.mjs)
+check whether older turns can be matched uniquely across native history pages.
+The [timeline test](desktop-codex-timeline.e2e.mjs) exercises grouped and live
+commands, child agent rows, idle history updates, receipts, and generic fallback in Electron. Its screenshot
+at `build/p3-codex-timeline.png` contains only synthetic data.
 The [migration tests](desktop-agent-history.test.mjs) check legacy databases,
 transaction rollback and thread ownership. The [thread UI test](desktop-agent-threads.e2e.mjs)
 checks draft isolation, search, persisted selection, recovery and disconnect.

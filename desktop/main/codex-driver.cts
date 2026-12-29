@@ -1,10 +1,12 @@
 import { relative, toNamespacedPath } from "node:path";
+import type { AgentMessage } from "../bridge.cjs";
 import { fields, type Fields } from "./agent-protocol.cjs";
 import type { AgentDriver, DriverEvents } from "./agent-driver.cjs";
 import { AgentFailure, loginRequired, rpcFailure } from "./agent-errors.cjs";
 import { resolvedByServer, startRpc, type AdapterLaunch } from "./agent-rpc.cjs";
 import { answerCodexRequest, CodexEvents } from "./codex-events.cjs";
 import { CodexSettings } from "./codex-settings.cjs";
+import { restoreCodexActivity } from "./codex-history.cjs";
 
 type Rpc = ReturnType<typeof startRpc>;
 
@@ -32,12 +34,45 @@ async function policy(rpc: Rpc): Promise<Fields> {
   return { allowedSandboxModes: [], featureRequirements: { fast_mode: false, ultrafast_mode: false } };
 }
 
-async function initialize(rpc: Rpc, cwd: string, events: DriverEvents) {
+async function handshake(rpc: Rpc, timeout?: number) {
   await rpc.call("initialize", {
     clientInfo: { name: "AgentResume", version: "0.1.0" },
     capabilities: { experimentalApi: true },
-  });
+  }, timeout);
   rpc.notify("initialized");
+}
+
+function loadActivity(rpc: Rpc, threadId: string, messages: AgentMessage[]) {
+  return restoreCodexActivity(messages, (cursor, timeout) =>
+    rpc.call("thread/turns/list", { threadId, cursor, limit: 2, sortDirection: "desc", itemsView: "full" }, timeout));
+}
+
+// Reading a transcript must not take over a thread from its current writer,
+// mount the resume MCP, change the selected model, or start a turn.
+export async function readCodexHistory(
+  launch: AdapterLaunch, cwd: string, threadId: string, messages: AgentMessage[], signal: AbortSignal,
+) {
+  if (launch.protocol !== "codex" || signal.aborted) return;
+  const rpc = startRpc("codex", launch, cwd, {
+    notification() {}, disconnected() {}, async request() { return undefined; },
+  });
+  const stop = () => rpc.close();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await handshake(rpc, 6000);
+    const { thread } = await rpc.call("thread/read", { threadId, includeTurns: false }, 6000);
+    if (!fields(thread) || thread.id !== threadId || typeof thread.cwd !== "string" ||
+        relative(toNamespacedPath(cwd), toNamespacedPath(thread.cwd))) return;
+    return await loadActivity(rpc, threadId, messages);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    rpc.close();
+    await rpc.exited;
+  }
+}
+
+async function initialize(rpc: Rpc, cwd: string, events: DriverEvents) {
+  await handshake(rpc);
   const account = await rpc.call("account/read", { refreshToken: false });
   if (!account.account && account.requiresOpenaiAuth !== false) throw loginRequired("codex");
   events.auth(account.account ? "authenticated" : "not_required");
@@ -72,6 +107,7 @@ class CodexTurn {
   private readonly started: Promise<void>;
   private readonly timer: NodeJS.Timeout;
   private settled = false;
+  private readonly startedAt = performance.now();
   private id?: string;
 
   constructor(private threadId: string, private rpc: Rpc, private events: DriverEvents, params: Fields) {
@@ -81,13 +117,20 @@ class CodexTurn {
         throw new AgentFailure("Codex 未返回有效的轮次。");
       }
       this.id = turn.id;
-      if (turn.status && turn.status !== "inProgress") this.end(finishReason(turn));
+      if (turn.status && turn.status !== "inProgress") this.complete(turn);
     }).catch(error => this.end(error));
     this.timer = setTimeout(() => {
       this.interrupt();
       this.end(new AgentFailure("Codex 响应超时，请检查连接后重试。"));
     }, 600000);
     this.timer.unref();
+  }
+
+  private complete(turn: Fields) {
+    const durationMs = typeof turn.durationMs === "number" && turn.durationMs >= 0
+      ? turn.durationMs : Math.round(performance.now() - this.startedAt);
+    this.items.complete(turn, durationMs);
+    this.end(finishReason(turn));
   }
 
   end(reason: Error | string) {
@@ -113,7 +156,7 @@ class CodexTurn {
       const id = params.requestId;
       if (typeof id === "string" || typeof id === "number") this.requests.get(id)?.abort();
     } else if (method === "turn/completed" && fields(params.turn) && params.turn.id === this.id) {
-      this.end(finishReason(params.turn));
+      this.complete(params.turn);
     } else if (params.turnId === this.id) {
       this.items.notify(method, params);
     }
@@ -161,7 +204,7 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
   });
 
   return {
-    async open({ mcp, instructions, sessionId }) {
+    async open({ mcp, instructions, sessionId, history }) {
       runtime ??= await initialize(rpc, cwd, events);
       if (mcp && runtime.servers.has(mcp.name)) throw new AgentFailure("内置简历工具与本机 MCP 服务重名，请检查配置。");
       // A dotted override adds just this binding. Replacing mcp_servers would
@@ -193,7 +236,8 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
       }
       threadId = id;
       settings = new CodexSettings(result, runtime.models, runtime.requirements);
-      return { sessionId: id, options: settings.options };
+      const recovered = sessionId ? await loadActivity(rpc, id, history) : undefined;
+      return { sessionId: id, options: settings.options, recovered };
     },
     async change(_sessionId, key, value) {
       if (!settings) throw new AgentFailure("请先连接 Codex。");

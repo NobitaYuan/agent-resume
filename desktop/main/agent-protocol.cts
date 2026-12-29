@@ -1,4 +1,4 @@
-import type { AgentPermission, AgentSetting } from "../bridge.cjs";
+import type { AgentActivity, AgentPermission, AgentSetting } from "../bridge.cjs";
 import type { ToolUpdate } from "./agent-tools.cjs";
 
 // The two drivers translate their wire formats here. No raw RPC object or
@@ -17,7 +17,8 @@ export type AgentUpdate<T extends SessionOptions = SessionOptions> =
   | { type: "configuration"; options: T }
   | { type: "model"; id: string }
   | { type: "mode"; id: string }
-  | { type: "text"; text: string; itemId?: string; replace?: boolean }
+  | { type: "turn"; activity: AgentActivity }
+  | { type: "text"; text: string; itemId?: string; replace?: boolean; activity?: AgentActivity }
   | ToolUpdate;
 export type Configuration = Extract<AgentUpdate, { type: "configuration" | "model" | "mode" }>;
 

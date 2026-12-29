@@ -46,10 +46,10 @@ test("a hidden final answer replaces the matching streamed item", () => {
   assert.doesNotMatch(updates.at(-1).text, /初稿/);
 });
 
-test("Codex terminal and MCP results share sanitized diagnostics without persisting inputs or output", () => {
+test("Codex command presentation keeps the actual command without persisting output, patches or MCP arguments", () => {
   const { events, updates } = turn();
   const shell = {
-    id: "cmd", type: "commandExecution", command: "private-command", commandActions: [{ type: "search" }],
+    id: "cmd", type: "commandExecution", command: "Get-Content notes.md | Select-Object -First 3", commandActions: [{ type: "search" }],
   };
   events.notify("item/started", { item: { ...shell, status: "inProgress" } });
   events.notify("item/commandExecution/outputDelta", { itemId: shell.id, delta: "private-output" });
@@ -65,15 +65,18 @@ test("Codex terminal and MCP results share sanitized diagnostics without persist
     result: { content: [{ text: "private-answer" }] },
   } });
   events.notify("item/completed", { item: {
-    type: "fileChange", id: "files", changes: [{ path: "private-name", diff: "private-diff" }], status: "declined",
+    type: "fileChange", id: "files", changes: [{ path: "notes.md", diff: "private-diff" }], status: "declined",
   } });
-  events.notify("item/completed", { item: { type: "webSearch", id: "web", query: "private-search" } });
+  events.notify("item/completed", { item: { type: "webSearch", id: "web", query: "示例岗位", results: ["private-result"] } });
   events.notify("item/completed", { item: { type: "functionCallOutput", id: "o", output: "private-output" } });
   assert.deepEqual(updates.map(({ id, status }) => [id, status]), [
     ["cmd", "running"], ["cmd", "failed"], ["js", "failed"], ["done", "done"], ["files", "denied"], ["web", "done"],
   ]);
+  assert.equal(updates[0].activity.command, shell.command);
+  assert.equal(updates[1].activity.command, shell.command);
   assert.match(updates[1].toolDetail, /运行时.*5/);
   assert.equal(updates[2].title, "node_repl: js");
+  assert.equal(updates.at(-1).activity.label, "搜索网页 示例岗位");
   assert.match(updates[2].toolDetail, /找不到/);
   assert.doesNotMatch(JSON.stringify(updates), /private/);
 });

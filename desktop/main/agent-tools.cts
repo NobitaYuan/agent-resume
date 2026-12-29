@@ -7,6 +7,7 @@ export type ToolUpdate = {
   title?: string;
   status: NonNullable<AgentMessage["status"]>;
   toolDetail?: string;
+  activity?: AgentMessage["activity"];
   reviewFor?: string;
 };
 
@@ -14,8 +15,8 @@ const object = (value: unknown): Fields =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-// Only titles and structured failure descriptions may become local history.
-// Never forward raw tool arguments, command output, stack traces or review actions.
+// This filter handles generic titles and failure descriptions. Native command
+// text travels separately in the driver's activity, never through diagnostics.
 function summary(value: string) {
   return value.slice(0, 1200)
     .replace(/(?:authorization|bearer|password|secret|token|api[_-]?key|githubKey|private[_-]?key)\b["']?\s*[:=\s].*/gi, "[凭据已隐去]")

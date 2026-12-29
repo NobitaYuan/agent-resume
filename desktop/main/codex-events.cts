@@ -1,5 +1,7 @@
 import { approvalDetail, fields, type AgentUpdate, type Approval, type Fields } from "./agent-protocol.cjs";
 import { decodeTool } from "./agent-tools.cjs";
+import { codexActivity, CodexSubagents } from "./codex-activity.cjs";
+import type { CodexActivity } from "../bridge.cjs";
 
 type Ask = (request: Approval) => Promise<string | null>;
 type Option = Approval["options"][number];
@@ -22,7 +24,12 @@ function affectedPaths(changes: unknown): string[] {
   return paths;
 }
 
-function toolTitle(item: Fields) {
+export function answerActivity(phase: unknown): CodexActivity | undefined {
+  if (phase === "commentary") return { provider: "codex", kind: "commentary" };
+  if (phase === "final_answer" || phase === "partial_answer") return { provider: "codex", kind: "answer" };
+}
+
+export function toolTitle(item: Fields) {
   switch (item.type) {
     case "commandExecution": {
       const [action] = records(item.commandActions);
@@ -49,10 +56,17 @@ function toolTitle(item: Fields) {
 // items: neither the chat history nor its progress display needs their payload.
 export class CodexEvents {
   private readonly partial = new Map<string, string>();
+  private readonly phases = new Map<string, CodexActivity>();
   private readonly completed = new Set<string>();
   private readonly files = new Map<string, string[]>();
+  private readonly agents = new CodexSubagents();
 
   constructor(private readonly emit: (event: AgentUpdate) => void) {}
+
+  complete(turn: Fields, durationMs: number) {
+    for (const item of records(turn.items)) this.agents.update(item);
+    this.emit({ type: "turn", activity: this.agents.snapshot(durationMs) });
+  }
 
   approvalParams(method: string, params: Fields): Fields {
     if (method !== "item/fileChange/requestApproval") return params;
@@ -66,7 +80,8 @@ export class CodexEvents {
       const delta = string(params.delta);
       if (!id || !delta || this.completed.has(id)) return;
       this.partial.set(id, (this.partial.get(id) ?? "") + delta);
-      this.emit({ type: "text", itemId: id, text: delta });
+      const activity = this.phases.get(id);
+      this.emit({ type: "text", itemId: id, text: delta, ...(activity && { activity }) });
       return;
     }
     if (method === "item/autoApprovalReview/completed") {
@@ -92,8 +107,18 @@ export class CodexEvents {
       this.files.delete(id);
     }
 
+    if (item.type === "subAgentActivity") {
+      if (this.agents.update(item)) this.emit({ type: "turn", activity: this.agents.snapshot() });
+      return;
+    }
     if (item.type === "agentMessage") {
-      if (!finished) return;
+      const prior = this.phases.get(id);
+      const activity = answerActivity(item.phase) ?? prior;
+      if (!finished) {
+        if (activity) this.phases.set(id, activity);
+        return;
+      }
+      this.phases.delete(id);
       const streamed = this.partial.get(id) ?? "";
       this.partial.delete(id);
       const full = string(item.text);
@@ -106,8 +131,9 @@ export class CodexEvents {
           return;
         }
       }
-      if (full.length > streamed.length && full.startsWith(streamed)) {
-        this.emit({ type: "text", itemId: id, text: full.slice(streamed.length) });
+      const suffix = full.startsWith(streamed) ? full.slice(streamed.length) : "";
+      if (suffix || (streamed && activity && activity.kind !== prior?.kind)) {
+        this.emit({ type: "text", itemId: id, text: suffix, ...(activity && { activity }) });
       }
       return;
     }
@@ -122,7 +148,10 @@ export class CodexEvents {
     const status = item.status === "declined" ? "declined" : failed ? "failed"
       : item.status ?? (finished ? "completed" : "inProgress");
     const event = decodeTool({ toolCallId: id, title, status, rawOutput: { stderr: error, exit_code: item.exitCode } });
-    if (event) this.emit(event);
+    if (event) {
+      const activity = codexActivity(item);
+      this.emit(activity ? { ...event, activity } : event);
+    }
   }
 }
 

@@ -1,16 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { AgentMessage, AgentPermission, AgentProvider, AgentState } from "../bridge.cjs";
+import type { AgentActivity, AgentMessage, AgentPermission, AgentProvider, AgentState } from "../bridge.cjs";
 import type { AgentTarget, ResumeLibrary } from "./library.cjs";
 import { buildPrompt, instructions, recentConversation, sectionLabels } from "./agent-instructions.cjs";
 import type { AgentUpdate, Approval, Configuration, SessionOptions } from "./agent-protocol.cjs";
-import { createDriver, type AgentDriver } from "./agent-driver.cjs";
+import { createDriver, historyReaders, type AgentDriver } from "./agent-driver.cjs";
 import { AgentFailure, ConfigRejected, loginRequired, SessionMissing } from "./agent-errors.cjs";
 import type { AdapterLaunch } from "./agent-rpc.cjs";
 import { openChannel } from "./agent-channel.cjs";
 import type { ToolUpdate } from "./agent-tools.cjs";
 import { AgentHistory } from "./agent-history.cjs";
 import providers from "./agent-providers.json";
-import { errorText, FileProblem } from "./files.cjs";
+import { errorText, FileProblem, verifyFolder } from "./files.cjs";
 
 type Pending = { permission: AgentPermission; toolCallId?: string; resolve: (id: string | null) => void };
 type Session = {
@@ -38,6 +38,7 @@ export class AgentSession {
   private session?: Session;
   private task?: AbortController;
   private requestId?: string;
+  private promptMessage?: AgentMessage;
   private draining = new Set<Promise<void>>();
   private approvals: Pending[] = [];
   private tools = new Map<string, AgentMessage>();
@@ -46,10 +47,55 @@ export class AgentSession {
   private timer?: NodeJS.Timeout;
   private closed = false;
   private historyError = false;
+  private historyLookup?: AbortController;
 
   constructor(private id: string, private deps: AgentDependencies, threadId = deps.history.current(id)) {
     this.state = { bindingId: id, threadId, revision: 0, phase: "idle", toolReady: false,
       models: [], settings: [], ...deps.history.load(id, threadId) };
+  }
+
+  loadHistoryDetails() {
+    if (this.closed || this.historyLookup || this.task || this.session) return;
+    const messages = this.state.messages;
+    const reader = historyReaders.find(candidate => candidate.needed(messages));
+    if (!reader) return;
+    const { threadId } = this.state;
+    const { history, library, launch } = this.deps;
+    const binding = history.native(this.id, reader.provider, threadId);
+    if (!binding || !binding.attempted || library.path(this.id) !== binding.directory) return;
+    const lookup = this.historyLookup = new AbortController();
+    const { signal } = lookup;
+    const load = async () => {
+      await verifyFolder(binding);
+      signal.throwIfAborted();
+      const adapter = await launch(reader.provider);
+      signal.throwIfAborted();
+      const updates = await reader.read(adapter, binding.directory, binding.sessionId, messages, signal);
+      if (!updates?.size || signal.aborted) return;
+      await verifyFolder(binding);
+      signal.throwIfAborted();
+      const current = history.native(this.id, reader.provider, threadId);
+      if (current?.sessionId !== binding.sessionId || current.identity !== binding.identity ||
+          current.directory !== binding.directory || library.path(this.id) !== binding.directory) return;
+      this.applyHistoryDetails(updates);
+      this.publish();
+    };
+    const pending = load().catch(() => {
+      // Local history remains usable if the native CLI or original folder is missing.
+    }).finally(() => {
+      if (this.historyLookup === lookup) this.historyLookup = undefined;
+      this.draining.delete(pending);
+    });
+    this.draining.add(pending);
+  }
+
+  private applyHistoryDetails(updates: Map<string, AgentActivity>) {
+    for (const message of this.state.messages) {
+      const activity = updates.get(message.id);
+      if (activity && message.provider === activity.provider) message.activity = activity;
+    }
+    try { this.deps.history.fillActivity(this.id, this.state.threadId, updates); }
+    catch { /* A read-only history can still display the recovered details in memory. */ }
   }
 
   private publish(batch = false) {
@@ -74,9 +120,11 @@ export class AgentSession {
     }
   }
 
-  private append(role: AgentMessage["role"], text: string, status?: AgentMessage["status"], toolDetail?: string) {
+  private append(role: AgentMessage["role"], text: string, status?: AgentMessage["status"], toolDetail?: string,
+                 activity?: AgentMessage["activity"]): AgentMessage {
     if (role !== "assistant") this.flushStream();
-    const msg = { id: randomUUID(), role, text, status, ...(toolDetail ? { toolDetail } : {}) };
+    const msg = { id: randomUUID(), provider: this.state.provider ?? undefined, role, text, status,
+      ...(toolDetail && { toolDetail }), ...(activity && { activity }) };
     this.state.messages.push(msg);
     if (role !== "assistant") this.persist(msg);
     return msg;
@@ -95,12 +143,13 @@ export class AgentSession {
     const id = reviewFor ?? event.id;
     const tool = this.tools.get(id);
     if (!tool) {
-      this.tools.set(id, this.append("tool", title || "执行工具", status, toolDetail));
+      this.tools.set(id, this.append("tool", title || "执行工具", status, toolDetail, event.activity));
       return;
     }
     const previous = tool.status;
     const previousDetail = tool.toolDetail;
     const previousTitle = tool.text;
+    if (event.activity) tool.activity = event.activity;
     if (!reviewFor && title && (tool.text === "Guardian Review" || tool.text === "执行工具")) {
       tool.text = title;
     }
@@ -110,12 +159,13 @@ export class AgentSession {
       if (toolDetail) tool.toolDetail = toolDetail;
       else if (previous !== status) delete tool.toolDetail;
     }
-    if (previous !== tool.status || previousDetail !== tool.toolDetail || previousTitle !== tool.text) {
+    if (event.activity || previous !== tool.status || previousDetail !== tool.toolDetail || previousTitle !== tool.text) {
       this.persist(tool);
     }
   }
 
   private finishTools(unfinished: "interrupted" | "unconfirmed") {
+    this.promptMessage = undefined;
     this.flushStream();
     for (const message of this.tools.values()) {
       if (message.status === "running") {
@@ -153,15 +203,23 @@ export class AgentSession {
     else if (event.type === "model") this.state.model = event.id;
     else if (event.type === "mode") this.currentMode(event.id);
     else if (!this.task || !this.inTurn()) return;
+    else if (event.type === "turn") {
+      // A successful commit clears the retry ID before the turn has finished.
+      if (!this.promptMessage) return;
+      this.promptMessage.activity = event.activity;
+      this.persist(this.promptMessage);
+    }
     else if (event.type === "text") {
       // Native items can finish after a tool event or another message. A
       // replacement (e.g. hidden content) must update the original history row.
       const prior = event.itemId ? this.replies.get(event.itemId) : this.stream;
       if (!prior) {
+        if (!event.text) return;
         this.flushStream();
-        this.stream = this.append("assistant", event.text);
+        this.stream = this.append("assistant", event.text, undefined, undefined, event.activity);
         if (event.itemId) this.replies.set(event.itemId, this.stream);
       } else {
+        if (event.activity) prior.activity = event.activity;
         prior.text = event.replace ? event.text : prior.text + event.text;
         if (event.replace) prior.status = "failed";
         if (this.stream !== prior) this.persist(prior);
@@ -247,6 +305,7 @@ export class AgentSession {
   }
 
   private disconnect() {
+    this.historyLookup?.abort();
     const session = this.session;
     this.session = undefined;
     this.task?.abort();
@@ -283,6 +342,7 @@ export class AgentSession {
   }
 
   stop() {
+    this.historyLookup?.abort();
     if (!this.session && !this.task) return;
     const running = !!this.task;
     this.disconnect();
@@ -354,7 +414,7 @@ export class AgentSession {
     }, args => this.commit(session, args)).catch(() => undefined);
     if (task.signal.aborted) { channel?.close(); task.signal.throwIfAborted(); }
     session.channel = channel;
-    const input = { mcp: channel?.mcp, instructions: instructions(name) };
+    const input = { mcp: channel?.mcp, instructions: instructions(name), history: this.state.messages };
     let result;
     try {
       result = await client.open({ ...input, sessionId: restore?.sessionId });
@@ -367,7 +427,8 @@ export class AgentSession {
       result = await client.open(input);
     }
     task.signal.throwIfAborted();
-    const { sessionId, guidance, options } = result;
+    const { sessionId, guidance, options, recovered } = result;
+    if (recovered?.size) this.applyHistoryDetails(recovered);
     session.sessionId = sessionId;
     session.guidance = guidance;
     this.configure(session, options);
@@ -441,6 +502,7 @@ export class AgentSession {
     if (text !== undefined && (typeof text !== "string" || !text.trim() || text.length > 100000)) {
       throw new FileProblem("请输入 1 到 100000 个字符。");
     }
+    this.historyLookup?.abort();
     if (!text || provider !== this.state.provider) this.disconnect();
     const previous = this.state.provider;
     const retry = previous === provider && this.state.retryId
@@ -453,7 +515,8 @@ export class AgentSession {
     if (previous && previous !== provider) {
       this.append("system", "已切换至 " + providers[provider].name + "，使用各自的原生上下文。");
     }
-    this.requestId = text ? (retry ?? this.append("user", text)).id : undefined;
+    this.promptMessage = text ? (retry ?? this.append("user", text)) : undefined;
+    this.requestId = this.promptMessage?.id;
     this.run(async task => {
       const session = this.session ?? await this.setup(task, provider, fresh);
       if (!text) return;

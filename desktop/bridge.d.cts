@@ -27,8 +27,21 @@ export interface AgentSetting {
   value: string;
   choices: { id: string; name: string; description?: string }[];
 }
+// Each driver owns its presentation data. The command is kept separate from
+// its one-line label. Do not forward arbitrary tool payloads or process output.
+export interface CodexActivity {
+  provider: "codex";
+  kind: "turn" | "commentary" | "answer" | "command" | "skill" | "mcp" | "files" | "search" | "other";
+  label?: string;
+  command?: string;
+  durationMs?: number;
+  agents?: { id: string; label: string; status: "running" | "done" | "interrupted" }[];
+}
+export type AgentActivity = CodexActivity;
 export interface AgentMessage {
   id: string;
+  provider?: AgentProvider;
+  activity?: AgentActivity;
   role: "user" | "assistant" | "tool" | "system" | "receipt";
   text: string;
   status?: "running" | "done" | "failed" | "denied" | "interrupted" | "unconfirmed";

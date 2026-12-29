@@ -30,7 +30,7 @@ export function registerAgents(library: ResumeLibrary, getWindow: () => BrowserW
 
   const methods: Omit<DesktopAgent, "onChange"> = {
     discover: () => discoverAgents(),
-    get: async id => workspace(id).state,
+    get: async id => workspace(id).view(),
     newThread: async (id, provider) => workspace(id).create(provider),
     selectThread: async (id, threadId) => workspace(id).select(threadId),
     connect: async (id, provider, fresh, threadId) => workspace(id).session(threadId).start(provider, undefined, fresh === true),

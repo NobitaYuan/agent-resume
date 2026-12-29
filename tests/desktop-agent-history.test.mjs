@@ -91,16 +91,44 @@ test("adding tool details to an existing threaded database preserves old failure
   const threadId = original.current("a");
   original.write("a", "codex", { id: "old", role: "tool", text: "旧工具", status: "failed" });
   db.close();
-  db.sql(sql => sql.exec("ALTER TABLE agent_messages DROP COLUMN toolDetail"));
+  db.sql(sql => sql.exec(`
+    ALTER TABLE agent_messages DROP COLUMN toolDetail;
+    ALTER TABLE agent_messages DROP COLUMN activity;
+  `));
   const migrated = db.open();
   assert.equal(migrated.current("a"), threadId);
-  migrated.write("a", "codex", { id: "new", role: "tool", text: "读取", status: "denied", toolDetail: "不在授权目录内" });
+  const activity = { provider: "codex", kind: "command", label: "cat notes.md", command: "sh -c 'cat notes.md'" };
+  migrated.write("a", "codex", { id: "new", role: "tool", text: "读取", status: "denied", toolDetail: "不在授权目录内", activity });
   db.close();
   const [old, current] = db.open().load("a").messages;
   assert.equal(old.status, "failed");
   assert.equal(old.toolDetail, undefined);
+  assert.equal(old.activity, undefined);
+  assert.equal(old.provider, "codex");
+  assert.deepEqual(current.activity, activity);
   assert.equal(current.status, "denied");
   assert.equal(current.toolDetail, "不在授权目录内");
+});
+
+test("activity remains local to its provider and thread without changing history order", async t => {
+  const db = await fixture(t);
+  const history = db.open();
+  const threadId = history.create("a", "codex");
+  history.write("a", "codex", { id: "first", role: "tool", text: "执行命令" }, threadId);
+  history.write("a", "claude", { id: "other", role: "tool", text: "读取文件" }, threadId);
+  const previous = history.list("a");
+  const activity = { provider: "codex", kind: "command", command: "cat resume.json" };
+  const updates = new Map([["first", activity], ["other", activity]]);
+  history.fillActivity("b", threadId, updates);
+  history.fillActivity("a", "different", updates);
+  assert.ok(history.load("a", threadId).messages.every(row => !row.activity));
+  history.fillActivity("a", threadId, updates);
+  const messages = history.load("a", threadId).messages;
+  assert.deepEqual(messages[0].activity, activity);
+  assert.equal(messages[1].activity, undefined);
+  assert.deepEqual(history.list("a"), previous);
+  db.sql(sql => sql.exec("UPDATE agent_messages SET activity='malformed' WHERE id='first'"));
+  assert.equal(history.load("a", threadId).messages[0].activity, undefined);
 });
 
 test("a failed migration rolls back every schema change and leaves the original records intact", async t => {

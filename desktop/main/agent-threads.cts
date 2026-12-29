@@ -56,6 +56,13 @@ export class AgentThreads {
 
   private reload() { this.summaries = this.deps.history.list(this.id); }
 
+  // Explicit view operations can enrich legacy messages. Reading state during
+  // a publish must never start another lookup.
+  view() {
+    this.session().loadHistoryDetails();
+    return this.state;
+  }
+
   private publish() {
     this.revision++;
     const snapshot = this.state;
@@ -76,6 +83,7 @@ export class AgentThreads {
     if (typeof threadId !== "string") throw new FileProblem("请选择有效的对话。");
     this.deps.history.select(this.id, threadId);
     this.selected = threadId;
+    this.session().loadHistoryDetails();
     return this.publish();
   }
 

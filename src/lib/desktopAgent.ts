@@ -3,7 +3,7 @@ import { create } from "zustand";
 import type { AgentInfo, AgentProvider, AgentState } from "../../desktop/bridge.cjs";
 import { flushDesktopResume } from "./desktopResumes";
 
-export type { AgentMessage, AgentPermission, AgentProvider, AgentSetting, AgentThread } from "../../desktop/bridge.cjs";
+export type { AgentActivity, AgentMessage, AgentPermission, AgentProvider, AgentSetting, AgentThread, CodexActivity } from "../../desktop/bridge.cjs";
 export type DesktopChat = ReturnType<typeof useDesktopAgent>;
 
 // Only transient UI state lives in the renderer. Closing a panel or changing
