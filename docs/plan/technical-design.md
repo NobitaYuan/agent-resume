@@ -99,6 +99,19 @@ flowchart LR
 
 Agent 原生文件操作仍遵循用户配置。优先用原生权限约束正式文件的直接写入，提示词无法提供硬隔离。工具不可用时只允许应用宣称实际可用的能力。探针只允许一次预期的模拟改动，这项测试限制不得带入产品。
 
+<a id="chat-ui"></a>
+### 4.1 Agent Chat UI
+
+**已确定采用 Tiptap + Streamdown + shadcn/ui，整体交互参考 T3 Code。** 视觉沿用魔方简历的主题、间距和控件样式。首版复用[现有依赖](../../package.json)和[本地 UI 组件](../../src/components/ui)，无需再引入整套聊天框架。
+
+| 部分 | 实现分工 | T3 Code 交互参考 |
+| --- | --- | --- |
+| 消息输入 | Tiptap 使用独立于简历表单的编辑器实例。按会话保留未发送内容和附件，支持当前 Harness 的斜杠命令。 | [输入编辑器](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/ComposerPromptEditorTiptap.tsx#L15-L39) · [输入区组合](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ChatComposer.tsx#L4910) |
+| 回复正文 | Streamdown 渲染流式 Markdown。参考[仓库已有用法](../../src/components/shared/ai/AIPolishDialog.tsx#L347)，数据来自当前会话的 ACP 事件。 | [消息时间线](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/MessagesTimeline.tsx#L140-L162) |
+| 操作与反馈 | 用 shadcn/ui 组合附件控件、工具卡、权限审批、停止与重试操作。首页与工作台共用[模型选择弹窗](AgentResume-PRD.md#model-picker)。 | [工具详情与审批](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/TimelineWorkEntryRow.tsx#L479) |
+
+时间线分别呈现消息正文、工具状态和审批请求。工具卡按调用 ID 更新。只有收到简历服务的写入回执后，才显示「已保存」和变更栏目。即使回复仍在生成，预览也应立即反映已保存的结果。
+
 ## 5. 导出与隐私
 
 - 常规 PDF 默认走本机打印。复用上游克隆与排版准备，等待字体、图片、分页稳定后在独立打印视图调用 [printToPDF](https://www.electronjs.org/docs/latest/api/web-contents#contentsprinttopdfoptions)。移除所有控制条、高亮和分页辅助线。验证双页、缩放和中文字体后再替换原按钮。
