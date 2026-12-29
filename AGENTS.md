@@ -11,6 +11,7 @@ AgentResume 是基于 Magic Resume（魔方简历）开发的本地优先桌面�
 ## 先看哪些资料
 
 - [产品需求文档](docs/plan/AgentResume-PRD.md)是首版开发基线。按任务阅读相关章节，区分产品目标与仓库中已经实现的行为。上游 README 和旧 AI 功能描述的是魔方简历原有能力。
+- [技术设计](docs/plan/technical-design.md)说明进程、存储和 Agent 接入边界。[开发路线图](docs/plan/roadmap.md)列出阶段成果和验收用例。[Windows 验证记录](docs/research/windows-probe.md)区分已跑通的实验与待实现的产品功能。
 - [交互原型](docs/prototype/AgentResume.html)和[试用说明](docs/prototype/README.md)用于理解布局和操作流程。正式界面复用魔方简历的组件与主题。原型中的文件操作、模型列表和 Agent 回复是模拟数据。
 - 正式版去掉原型首页侧栏的「打开文件夹」，保留在保存位置选择已有目录的能力。首页和工作台共用[参考 T3 Code 的模型选择弹窗](docs/plan/AgentResume-PRD.md#model-picker)。
 
