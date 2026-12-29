@@ -25,7 +25,6 @@ interface LayoutItemProps {
   setActiveSection: (id: string) => void;
   toggleSectionVisibility: (id: string) => void;
   updateMenuSections: (sections: MenuSection[]) => void;
-  removeCustomData: (sectionId: string) => void;
   menuSections: MenuSection[];
 }
 
@@ -36,7 +35,6 @@ const LayoutItem = ({
   setActiveSection,
   toggleSectionVisibility,
   updateMenuSections,
-  removeCustomData,
   menuSections
 }: LayoutItemProps) => {
   const dragControls = useDragControls();
@@ -177,9 +175,6 @@ const LayoutItem = ({
                       menuSections[currentIndex - 1] ?? updatedSections[0];
 
                     updateMenuSections(updatedSections);
-                    if (item.id.startsWith("custom")) {
-                      removeCustomData(item.id);
-                    }
                     if (fallbackSection) {
                       setActiveSection(fallbackSection.id);
                     }

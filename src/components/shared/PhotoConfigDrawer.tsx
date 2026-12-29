@@ -47,6 +47,11 @@ const PhotoConfigDrawer: React.FC<Props> = ({
 }) => {
   const t = useTranslations("photoConfig");
   const updateBasicInfo = useResumeStore((state) => state.updateBasicInfo);
+  const resumeId = useResumeStore((state) => state.activeResumeId);
+  const imageRevision = useRef(0);
+  useEffect(() => () => { imageRevision.current += 1; }, [resumeId, isOpen]);
+  const isCurrent = (revision: number) => revision === imageRevision.current &&
+    resumeId === useResumeStore.getState().activeResumeId;
   const inputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | undefined>(getResumePhotoSrc(photo));
   const [isDragging, setIsDragging] = useState(false);
@@ -97,6 +102,7 @@ const PhotoConfigDrawer: React.FC<Props> = ({
       return;
     }
 
+    const revision = ++imageRevision.current;
     try {
       let imageData: string;
       if (file.size > 2 * 1024 * 1024) {
@@ -119,7 +125,7 @@ const PhotoConfigDrawer: React.FC<Props> = ({
             ).toFixed(2)}KB`
           );
         } catch (error) {
-          toast.error(t("upload.sizeLimit"));
+          if (isCurrent(revision)) toast.error(t("upload.sizeLimit"));
           return;
         }
       } else {
@@ -127,13 +133,14 @@ const PhotoConfigDrawer: React.FC<Props> = ({
         imageData = await compressImage(file, 1200, 1200, 0.8);
       }
 
+      if (!isCurrent(revision)) return;
       setPreviewUrl(imageData);
       setImageUrl(imageData);
       updateBasicInfo({
         photo: imageData,
       });
     } catch (error) {
-      toast.error(t("upload.error"));
+      if (isCurrent(revision)) toast.error(t("upload.error"));
     }
   };
 
@@ -145,6 +152,7 @@ const PhotoConfigDrawer: React.FC<Props> = ({
   };
 
   const handleUrlChange = async (e: string) => {
+    const revision = ++imageRevision.current;
     const url = e.trim();
     setImageUrl(url);
     if (!url) {
@@ -181,6 +189,7 @@ const PhotoConfigDrawer: React.FC<Props> = ({
 
       // 先检查图片大小
       await checkImageSize();
+      if (!isCurrent(revision)) return;
 
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -198,12 +207,14 @@ const PhotoConfigDrawer: React.FC<Props> = ({
         img.src = proxyUrl;
       });
 
+      if (!isCurrent(revision)) return;
       setPreviewUrl(proxyUrl);
       updateBasicInfo({
         photo: url,
       });
       onPhotoChange(url, config);
     } catch (error) {
+      if (!isCurrent(revision)) return;
       toast.error(
         t("upload.invalidUrl", {
           defaultMessage: "图片链接无效或无法访问，请尝试使用其他图片链接",
@@ -236,6 +247,7 @@ const PhotoConfigDrawer: React.FC<Props> = ({
   };
 
   const handleRemovePhoto = () => {
+    imageRevision.current += 1;
     setPreviewUrl("");
     setImageUrl("");
     if (inputRef.current) {

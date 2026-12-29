@@ -1,6 +1,6 @@
 # AgentResume 桌面端技术设计
 
-本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。[P0 技术验证](../research/windows-probe.md)和 [P1 桌面端验证](../research/desktop-p1.md)分别记录实测范围。P1 已接入桌面入口和本机 PDF，仍沿用编辑器的本地存储。下文的目录服务、SQLite、会话和 Agent 工具为后续目标。
+本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。实测范围见 [P0 技术验证](../research/windows-probe.md)、[P1 桌面入口](../research/desktop-p1.md)和 [P2 本机文件与历史](../research/desktop-p2.md)。桌面端已使用目录中的正式文件和本机 SQLite。下文的会话、适配器和 Agent 工具仍属后续目标。
 
 ## 1. 先保住用户已有的工作方式
 
@@ -11,7 +11,7 @@
 | Windows 优先，Electron + TypeScript | Windows x64 解包版已验证工作台、中文渲染、带图多页 PDF 和重启。保留现有 React、Zustand、Tiptap 和模板。macOS、Linux 尚未验证。 |
 | 在现有仓库增量开发 | 保留 `src/` 和 Web 构建，新增桌面入口和适配层。暂不迁移整个前端、复制编辑器或拆成多包仓库。新的桌面能力优先在桌面端验收。 |
 | 沿用 TanStack Start | Web 构建保留服务端入口。P1 通过[独立配置](../../vite.desktop.config.ts)预渲染 SPA 入口 `_shell.html`，应用协议按路由返回同一份入口文件。打包时只需客户端资源，无需携带上游 Node 服务及其依赖。 |
-| 简历存磁盘，应用记录先选 SQLite | 目录可拷走，任意兼容编辑器都能打开 JSON。会话、快照和索引有事务及查询需求。SQLite 驱动在打包验证后确定，优先试运行时内置实现。 |
+| 简历存磁盘，应用记录使用 SQLite | 目录可拷走，任意兼容编辑器都能打开 JSON。主进程使用内置 `node:sqlite` 将目录关联和快照存入应用数据目录下的 `resumes.sqlite`。 |
 | 先接 ACP v1，保留替换适配器的空间 | 已验证两个指定版本的适配器能在本机发起真实提交。若原生功能差异阻碍 PRD 验收，再按功能评估 Codex app-server 或 Claude Agent SDK。 |
 
 详细依据见[魔方简历](../research/magic-resume.md)、[T3 Code](../research/t3code.md)、[Orca](../research/orca.md)。两款参考应用都区分原生接入和通用 ACP。借鉴它们的会话和平台处理方式，避免把某个客户端的能力直接当作 ACP 的保证。
@@ -40,9 +40,10 @@ flowchart LR
 | --- | --- |
 | `desktop/main/` | 窗口、应用协议、系统文件选择、生命周期。注册 IPC，校验调用窗口和参数。 |
 | `desktop/preload/` | 仅暴露明确的操作和订阅，例如打开目录、提交修改、恢复历史、发送消息。禁止向页面暴露通用 shell、文件系统或原始 IPC。 |
-| `desktop/services/` | 持有目录关联、正式写入、快照、会话与适配器进程。文件服务是应用内唯一写入者。 |
+| `desktop/main/library.cts`、`files.cts`、`document.cts`、`catalog.cts` | 目录关联与队列、文件读写、校验合并、索引与历史。应用对正式文件的写入统一经过 `ResumeLibrary`。 |
+| `desktop/services/`（计划） | 后续管理会话与适配器进程，复用已有文件服务。 |
 | `desktop/mcp/` | 把三个工具的 stdio 请求转给已绑定的应用服务。工具进程不维护第二套简历状态。 |
-| `src/lib/agentresume/` | 两端共用的可序列化数据、校验与局部更新逻辑。避免导入 DOM、Zustand 和 Electron。 |
+| `desktop/bridge.d.cts`、`src/lib/desktopResumes.ts` | 限定桌面通信接口。前端按关联标识管理在途编辑、保存状态、外部更新及 P1 数据迁移。文档校验与合并在主进程执行。 |
 | `src/` 现有页面与组件 | 路由、编辑状态、自动保存状态、预览和新对话区。通过窄接口调用桌面服务，便于保留上游回归测试。 |
 
 **启动。** 开发时按需连接本机 Vite。正式版注册[应用协议](https://www.electronjs.org/docs/latest/api/protocol)，首屏进入 `/app/dashboard/resumes`。仅放行受信任的页面和资源路径，解析路径后验证归属。保留所需的本机读取接口，逐一审查上游 API。不得将 `server.mjs` 的默认监听行为直接带进桌面端。渲染进程保持隔离和沙箱，禁止 Node 集成，限制跳转和新窗口，遵循 [Electron 安全建议](https://www.electronjs.org/docs/latest/tutorial/security)。
@@ -73,12 +74,14 @@ flowchart LR
 
 监听父目录以覆盖替换式保存。等待文件稳定后复读，按实际内容去重，避免一次应用写入产生两条历史。有效的外部修改计入快照，损坏或消失时保留最近有效状态并提示。每份简历保留最近 30 份有效完整快照。恢复动作生成新版本，不改素材。现有表单的撤销/重做继续独立工作。
 
-### 应用数据库草案
+### 应用数据库
+
+P2 已实现前两张表。会话和设置部分为后续设计。
 
 | 记录 | 关键字段与约束 |
 | --- | --- |
-| `resumes` | `bindingId`、目录、文档 ID、标题缓存、最近打开时间、关联状态。正文从文件加载。 |
-| `resume_versions` | 关联标识、递增序号、内容摘要、完整快照、来源、可选会话标识。保留数量按简历计算。 |
+| `resumes` | `bindingId`、目录及文件系统标识、文档 ID、最近打开时间、关联状态、旧版迁移标识。正文从文件加载。 |
+| `resume_versions` | 关联标识、递增序号、时间、变更字段、完整快照、来源。保留数量按简历计算。 |
 | `sessions` / `messages` | 每条会话只属一个关联，消息按会话内序号排列。存可见文本、必要工具摘要和切换标记。 |
 | `provider_sessions` | 会话、Harness、原生会话 ID、对应目录和恢复状态。用户可读历史独立于原生状态。 |
 | `settings` | 非敏感偏好。登录凭据由原工具持有。 |
@@ -116,5 +119,5 @@ Agent 原生文件操作仍遵循用户配置。优先用原生权限约束正�
 
 - 桌面端常规 PDF 使用本机打印。渲染端克隆预览，移除控制条、高亮和分页辅助线。主进程核对窗口与调用帧，打开保存对话框。在独立打印视图等待本地字体和图片就绪，调用 [printToPDF](https://www.electronjs.org/docs/latest/api/web-contents#contentsprinttopdfoptions)，以同目录临时文件写完后再替换目标。取消、失败均不提示保存成功。保留 Web 导出逻辑供上游回归。
 - 手工编辑、JSON 往返和本机 PDF 不依赖模型。首次启用 Agent 时说明远程处理可能性。打开他人准备的目录时留意本地 Harness 的项目配置和 hooks，应用不得默认为用户授权执行任意项目命令。
-- 上游旧文件可能在 `basic.githubKey` 内保存令牌。建议在交给 Agent 前本地检测并提示，提供单独的脱敏副本，保留原件。用户未决定时不要静默把凭据带进新快照或模型上下文。该兼容策略需在开始导入改造前确认。
+- 旧文件的 `basic.githubKey` 按普通兼容字段保留。迁移、导入、复制、保存、历史快照、恢复和导出 JSON 均保留原值，不生成脱敏副本，不在诊断日志中输出。分享 JSON 时该字段也随文件携带。P2 沿用 P1 的桌面网络设置。
 - 普通日志只记录阶段、错误类别、耗时等必要信息。测试只用合成数据。应用不主动上传整个目录，不把附件内容当作指令，不复制 Harness 的账号凭据。

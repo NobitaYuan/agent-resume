@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { createResumePersistence } from "./resumePersistence";
 import { getFileHandle, verifyPermission } from "@/utils/fileSystem";
 import { getPreferredLocale } from "@/i18n/runtime";
+import { isDesktopApp } from "@/lib/desktop";
 import {
   BasicInfo,
   Education,
@@ -84,7 +85,6 @@ interface ResumeStore {
   updateMenuSections: (sections: ResumeData["menuSections"]) => void;
   createCustomSection: (section: MenuSection) => void;
   updateCustomData: (sectionId: string, items: CustomItem[]) => void;
-  removeCustomData: (sectionId: string) => void;
   addCustomItem: (sectionId: string) => void;
   updateCustomItem: (
     sectionId: string,
@@ -218,7 +218,7 @@ const syncResumeToFile = async (
   resumeData: ResumeData,
   prevResume?: ResumeData
 ) => {
-  if (typeof window === "undefined" || typeof indexedDB === "undefined") {
+  if (isDesktopApp() || typeof window === "undefined" || typeof indexedDB === "undefined") {
     return;
   }
 
@@ -276,6 +276,7 @@ const debouncedSyncToFile = (
   resumeData: ResumeData,
   prevResume?: ResumeData
 ) => {
+  if (isDesktopApp()) return;
   const pendingSync = pendingSyncs.get(resumeData.id);
   if (pendingSync) {
     clearTimeout(pendingSync.timer);
@@ -358,9 +359,13 @@ export const useResumeStore = create(
           const resume = state.resumes[resumeId];
           if (!resume) return state;
 
+          // Adding or removing a section is a discrete action, even if the
+          // preceding edit has the same fields and falls in the typing window.
+          const structureChanged = data.menuSections && data.menuSections.length !== resume.menuSections?.length;
           const historyKey = getHistoryKey(data, options);
           const shouldPushHistory =
-            !!historyKey && shouldPushHistoryEntry(resumeId, historyKey);
+            !!historyKey && (structureChanged || shouldPushHistoryEntry(resumeId, historyKey));
+          if (structureChanged) clearHistoryGroup(resumeId);
           const shouldClearFuture = !!historyKey;
           const updatedResume = {
             ...resume,
@@ -783,7 +788,17 @@ export const useResumeStore = create(
       updateMenuSections: (sections) => {
         const { activeResumeId } = get();
         if (activeResumeId) {
-          get().updateResume(activeResumeId, { menuSections: sections });
+          // Removing a custom section and its rows must be one undoable edit.
+          const current = get().resumes[activeResumeId];
+          const removed = current.menuSections.filter(item =>
+            item.id.startsWith("custom") && !sections.some(section => section.id === item.id));
+          if (!removed.length) {
+            get().updateResume(activeResumeId, { menuSections: sections });
+            return;
+          }
+          const customData = { ...current.customData };
+          for (const item of removed) delete customData[item.id];
+          get().updateResume(activeResumeId, { menuSections: sections, customData });
         }
       },
 
@@ -811,15 +826,6 @@ export const useResumeStore = create(
             [sectionId]: items,
           };
           get().updateResume(activeResumeId, { customData: updatedCustomData });
-        }
-      },
-
-      removeCustomData: (sectionId) => {
-        const { activeResumeId } = get();
-        if (activeResumeId) {
-          const currentResume = get().resumes[activeResumeId];
-          const { [sectionId]: _, ...rest } = currentResume.customData;
-          get().updateResume(activeResumeId, { customData: rest });
         }
       },
 
@@ -983,7 +989,11 @@ export const useResumeStore = create(
     }),
     {
       name: "resume-storage",
-      storage: resumePersistence.storage,
+      // The desktop library hydrates from bound files. P1 data stays read-only
+      // until the user chooses to copy it into new resume directories.
+      storage: isDesktopApp() ? {
+        getItem: () => null, setItem: () => {}, removeItem: () => {},
+      } : resumePersistence.storage,
       partialize: (state): PersistedResumeStore => ({
         resumes: state.resumes,
         activeResumeId: state.activeResumeId,

@@ -23,9 +23,13 @@ import { DEFAULT_TEMPLATES } from "@/config";
 import { cn } from "@/lib/utils";
 import { normalizeFontFamily, preloadFontFamily } from "@/utils/fonts";
 import { Edit2, Copy, Trash2 } from "lucide-react";
+import { openResume, type Binding } from "@/lib/desktopResumes";
+import { DesktopCardActions } from "./DesktopCardActions";
+import { useDesktopAction } from "./useDesktopAction";
 
 interface ResumeCardItemProps {
     id: string;
+    binding?: Binding;
     resume: any;
     t: any;
     locale: string;
@@ -37,6 +41,7 @@ interface ResumeCardItemProps {
 
 export const ResumeCardItem = React.memo(({
     id,
+    binding,
     resume,
     t,
     locale,
@@ -49,6 +54,24 @@ export const ResumeCardItem = React.memo(({
     const [scale, setScale] = React.useState(0.24);
     const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
     const [previewReady, setPreviewReady] = React.useState(false);
+    const { busy, run, edit } = useDesktopAction();
+    const openCard = () => {
+        if (binding) void run(async () => edit(await openResume(binding.bindingId)));
+        else router.push({ to: "/app/workbench/$id", params: { id } });
+    };
+    const zh = locale === "zh";
+    const warning = binding && {
+        ok: "",
+        missing: zh ? "找不到文件夹" : "Folder not found",
+        damaged: zh ? "文件损坏，查看历史版本" : "Invalid file · View history",
+        "history-error": zh ? "历史记录异常" : "History unavailable",
+        unavailable: zh ? "无法读取简历" : "Resume unavailable",
+    }[binding.status];
+    // Older files without timestamps normalize to the Unix epoch. Show when
+    // the folder was opened, without rewriting legacy metadata on disk.
+    const modified = Date.parse(binding ? resume.updatedAt || resume.createdAt : resume.createdAt);
+    const useOpenedAt = binding && (!Number.isFinite(modified) || modified === 0);
+    const displayTime = useOpenedAt ? Date.parse(binding.openedAt) : modified;
     
     const activeTemplate =
         DEFAULT_TEMPLATES.find((template) => template.id === resume.templateId) ??
@@ -124,7 +147,7 @@ export const ResumeCardItem = React.memo(({
                     className="p-0 flex-1 relative bg-gray-50 dark:bg-card overflow-hidden cursor-pointer"
                     onClick={(e) => {
                         e.stopPropagation();
-                        router.push({ to: "/app/workbench/$id", params: { id } });
+                        openCard();
                     }}
                 >
                     <div className="absolute inset-0 pb-6 flex items-center justify-center pointer-events-none transition-transform duration-300 group-hover:scale-[1.02] overflow-hidden" ref={containerRef}>
@@ -147,25 +170,37 @@ export const ResumeCardItem = React.memo(({
 
                     <div className="absolute inset-x-0 bottom-0 top-[60%] pointer-events-none bg-gradient-to-t from-white via-white/90 to-transparent dark:from-background dark:via-background/90 z-0"></div>
                     <div className="absolute inset-x-0 bottom-0 pt-12 pb-3 px-4 flex justify-between items-end border-t border-transparent z-10 transition-colors group-hover:bg-white/50 dark:group-hover:bg-background/50">
-                        <div className="flex flex-col w-full">
+                        <div className="flex min-w-0 flex-col w-full">
+                            {warning && (
+                                <span className="mb-1 w-fit max-w-full truncate rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900"
+                                    title={binding?.error}>{warning}</span>
+                            )}
                             <span className="text-[15px] font-semibold truncate text-gray-900 dark:text-foreground drop-shadow-sm w-[90%]">
                                 {resume.title || t("dashboard.resumes.untitled")}
                             </span>
-                            <span className="text-[11px] text-gray-600 dark:text-foreground/85 mt-0.5 font-medium">
-                                {t(`dashboard.templates.${templateNameKey}.name`)} · {new Intl.DateTimeFormat(locale, {
+                            {binding && (
+                                <span title={binding.directory} className="mt-0.5 truncate text-left text-xs text-muted-foreground" dir="rtl">
+                                    <bdi dir="ltr">{binding.directory}</bdi>
+                                </span>
+                            )}
+                            <span className="text-[11px] text-gray-600 dark:text-foreground/85 mt-0.5 font-medium"
+                                title={useOpenedAt ? (zh ? "最近打开" : "Last opened") : undefined}>
+                                {t(`dashboard.templates.${templateNameKey}.name`)} · {Number.isFinite(displayTime) ? new Intl.DateTimeFormat(locale, {
                                     year: 'numeric',
                                     month: 'short',
                                     day: 'numeric',
                                     hour: '2-digit',
                                     minute: '2-digit',
                                     hour12: false
-                                }).format(new Date(resume.createdAt))}
+                                }).format(displayTime) : "–"}
                             </span>
                         </div>
                     </div>
                 </CardContent>
                 <CardFooter className="p-0 border-t border-gray-100 dark:border-border bg-gray-50/50 dark:bg-card/30 overflow-hidden">
-                    <div className="flex w-full h-11 divide-x divide-gray-100 dark:divide-border">
+                    {binding ? (
+                        <DesktopCardActions binding={binding} title={resume.title} onEdit={openCard} opening={busy} />
+                    ) : <div className="flex w-full h-11 divide-x divide-gray-100 dark:divide-border">
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -198,7 +233,7 @@ export const ResumeCardItem = React.memo(({
                             <Trash2 className="w-3.5 h-3.5 group-hover:scale-110 transition-transform opacity-80 group-hover:opacity-100" />
                             <span>{t("common.delete")}</span>
                         </button>
-                    </div>
+                    </div>}
                 </CardFooter>
             </Card>
 

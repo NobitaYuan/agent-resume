@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "@/i18n/compat/client";
 import { motion } from "framer-motion";
 import { useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
+import { DesktopLocation, useDesktopLocation } from "../resumes/DesktopLocation";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TEMPLATES } from "@/config";
 import { useResumeStore } from "@/store/useResumeStore";
@@ -209,6 +210,7 @@ const TemplatesPage = () => {
   const locale = useLocale();
   const router = useRouter();
   const createResume = useResumeStore((state) => state.createResume);
+  const location = useDesktopLocation();
   const [previewTemplate, setPreviewTemplate] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string>(PRESET_COLORS[0].value);
   const autoPlayRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -245,7 +247,11 @@ const TemplatesPage = () => {
     const template = DEFAULT_TEMPLATES.find((entry) => entry.id === templateId);
     if (!template) return;
 
-    const resumeId = createResume(templateId, isDesktopApp());
+    if (isDesktopApp()) {
+      location.create(templateId, selectedColor || undefined);
+      return;
+    }
+    const resumeId = createResume(templateId);
     const { resumes, updateResume } = useResumeStore.getState();
     const resume = resumes[resumeId];
 
@@ -306,7 +312,8 @@ const TemplatesPage = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
+          {isDesktopApp() && <DesktopLocation location={location} />}
+          {location.canCreate && <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
             {DEFAULT_TEMPLATES.map((template, index) => {
               const templateKey = getTemplateKey(template.id);
               return (
@@ -325,7 +332,7 @@ const TemplatesPage = () => {
                 />
               );
             })}
-          </div>
+          </div>}
 
           <Dialog
             open={!!previewTemplate}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useTranslations } from "@/i18n/compat/client";
+import { useLocale, useTranslations } from "@/i18n/compat/client";
 import {
   AlertCircle,
   ShieldCheck,
@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { getFileHandle, getConfig } from "@/utils/fileSystem";
+import { DesktopFileActions } from "./DesktopFileActions";
 
 const LazyGrammarCheckDrawer = React.lazy(() =>
   import("./grammar/GrammarCheckDrawer").then((mod) => ({
@@ -36,7 +37,8 @@ interface EditorHeaderProps {
 
 export function EditorHeader({ isMobile }: EditorHeaderProps) {
   const desktop = isDesktopApp();
-  const resumeId = useResumeStore((state) => state.activeResume?.id);
+  const locale = useLocale();
+  const resumeId = useResumeStore((state) => state.activeResumeId);
   const resumeTitle = useResumeStore((state) => state.activeResume?.title);
   const updateResumeTitle = useResumeStore((state) => state.updateResumeTitle);
   const undo = useResumeStore((state) => state.undo);
@@ -113,6 +115,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
       if (!isModifierPressed || isEditableTarget(event.target)) {
         return;
       }
+      if (desktop && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
 
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
@@ -129,7 +132,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [undo, redo]);
+  }, [desktop, undo, redo]);
 
   return (
     <motion.header
@@ -155,12 +158,18 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
           <div className="relative hidden md:flex items-center group">
             <Input
               key={resumeId || "resume-title"}
-              defaultValue={resumeTitle || ""}
+              {...(desktop ? {
+                value: resumeTitle ?? "",
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateResumeTitle(event.target.value),
+              } : { defaultValue: resumeTitle || "" })}
               onBlur={(e) => {
-                updateResumeTitle(e.target.value || "未命名简历");
+                if (!desktop) updateResumeTitle(e.target.value || "未命名简历");
+                else if (!e.target.value.trim() && resumeId === useResumeStore.getState().activeResumeId) {
+                  updateResumeTitle(locale === "en" ? "Untitled resume" : "未命名简历");
+                }
               }}
               className="w-56 text-sm h-8 bg-muted/30 border-transparent hover:bg-muted/60 focus:bg-background transition-colors px-2.5 py-1 pr-8 shadow-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:border-border rounded-md font-medium text-foreground/90 hover:text-foreground"
-              placeholder="简历名称"
+              placeholder={desktop && locale === "en" ? "Resume title" : "简历名称"}
             />
             <Edit2 className="w-3.5 h-3.5 absolute right-2.5 text-muted-foreground/40 pointer-events-none transition-colors group-hover:text-muted-foreground/80" />
           </div>
@@ -221,6 +230,8 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
             </TooltipProvider>
           )}
         </div>
+
+        {desktop && resumeId && <DesktopFileActions key={resumeId} id={resumeId} />}
 
         <div className="flex items-center space-x-3">
           <div className="hidden md:flex items-center gap-1">

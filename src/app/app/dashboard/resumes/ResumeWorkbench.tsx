@@ -3,7 +3,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useTranslations, useLocale } from "@/i18n/compat/client";
 import { useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
-import { Braces, Plus, Settings, AlertCircle } from "lucide-react";
+import { useDesktopResumes } from "@/lib/desktopResumes";
+import { Plus, Settings, AlertCircle } from "lucide-react";
+import { DesktopImportButton } from "./DesktopLocation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,7 +28,6 @@ import { ResumeCardItem } from "./ResumeCardItem";
 import { AnimatedImportButton } from "./AnimatedImportButton";
 import {
     createResumeFromAIResult,
-    isNativeResume,
     toStringArray
 } from "./utils";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
@@ -43,6 +44,7 @@ type PendingImport = { content: ImportedResumeContent; fileName: string; source:
 
 export const ResumeWorkbench = () => {
     const desktop = isDesktopApp();
+    const { bindings } = useDesktopResumes();
     const t = useTranslations();
     const locale = useLocale();
     const {
@@ -93,7 +95,7 @@ export const ResumeWorkbench = () => {
     }, [desktop]);
 
     const handleCreateFromModal = (templateId: string | null) => {
-        const isBlank = desktop || !templateId;
+        const isBlank = !templateId;
         const newId = createResume(templateId, isBlank);
 
         if (templateId) {
@@ -144,14 +146,12 @@ export const ResumeWorkbench = () => {
     const importResumeFromJson = async (file: File) => {
         const content = await file.text();
         const config = JSON.parse(content.replace(/^\uFEFF/, ""));
-        if (desktop && !isNativeResume(config)) throw new Error("Invalid resume JSON");
         const now = new Date().toISOString();
         const { generateUUID } = await import("@/utils/uuid");
-        const { initialResumeState, blankResumeState, blankResumeStateEn } = await import("@/config/initialResumeData");
-        const blank = locale === "en" ? blankResumeStateEn : blankResumeState;
+        const { initialResumeState } = await import("@/config/initialResumeData");
 
         const newResume = {
-            ...(desktop ? blank : initialResumeState),
+            ...initialResumeState,
             ...config,
             id: generateUUID(),
             createdAt: now,
@@ -333,25 +333,7 @@ export const ResumeWorkbench = () => {
                         {t("dashboard.resumes.myResume")}
                     </h1>
                     <div className="flex items-center space-x-2">
-                        {desktop ? (
-                            <>
-                                <input
-                                    ref={jsonFileInputRef}
-                                    type="file"
-                                    accept=".json,application/json"
-                                    className="hidden"
-                                    onChange={handleJsonFileChange}
-                                />
-                                <Button
-                                    variant="outline"
-                                    disabled={isImporting}
-                                    onClick={() => jsonFileInputRef.current?.click()}
-                                >
-                                    <Braces className="h-4 w-4" />
-                                    {t("dashboard.resumes.importDialog.jsonTitle")}
-                                </Button>
-                            </>
-                        ) : (
+                        {desktop ? <DesktopImportButton /> : (
                             <AnimatedImportButton onClick={() => setIsImportDialogOpen(true)} t={t} />
                         )}
                         <motion.div
@@ -411,6 +393,7 @@ export const ResumeWorkbench = () => {
 
                         <AnimatePresence>
                             {Object.entries(resumes)
+                                .filter(([id]) => !desktop || bindings[id])
                                 .sort(([, a], [, b]) => {
                                     const dateA = new Date(a.createdAt || 0).getTime();
                                     const dateB = new Date(b.createdAt || 0).getTime();
@@ -420,6 +403,7 @@ export const ResumeWorkbench = () => {
                                     <ResumeCardItem
                                         key={id}
                                         id={id}
+                                        binding={desktop ? bindings[id] : undefined}
                                         resume={resume}
                                         t={t}
                                         locale={locale}

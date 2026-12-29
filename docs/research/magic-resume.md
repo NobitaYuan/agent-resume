@@ -32,7 +32,7 @@
 | --- | --- |
 | PDF | [常规导出](../../src/utils/export.ts#L727)将简历 HTML、样式、页边距发给[远程服务](../../src/config/constants.ts#L22)。桌面端优先本机生成，复用[打印](../../src/utils/print.ts#L27)和[导出克隆](../../src/utils/resumeLayout.ts#L121)逻辑，等待字体及图片完成，验证 A4 分页、缩放、背景和末页。 |
 | 外部资源 | 打包[分片字体](../../src/utils/fonts.ts#L1)及 `public/fonts/resume/`，验证冷启动中文排版。[校徽搜索](../../src/utils/schoolLogoSearch.ts#L37)、[远程头像](../../src/components/shared/PhotoConfigDrawer.tsx#L156)和 [GitHub 贡献图](../../src/components/shared/GithubContribution.tsx#L72)有联网依赖，失败时仍应能编辑和导出。 |
-| 历史凭据 | [GitHub 令牌输入](../../src/components/editor/basic/BasicPanel.tsx#L615)写入 `basic.githubKey`，[JSON 导出](../../src/utils/export.ts#L201)序列化整份数据。旧文件可能含令牌，Agent 可直接读取目录。建议在启用 Agent 前检测并提示，提供在独立目录创建脱敏副本的选项。保留原件，不向日志、工具结果或新快照复制凭据。 |
+| 历史凭据 | [GitHub 令牌输入](../../src/components/editor/basic/BasicPanel.tsx#L597)写入 `basic.githubKey`，[上游 JSON 导出](../../src/utils/export.ts#L201)序列化整份数据。[P2 已确认](desktop-p2.md)该字段随原生文件、完整快照及 JSON 导出保留，不单独提示或脱敏。诊断日志中不记录字段值。 |
 | 旧 AI | 隐藏[侧栏设置](../../src/app/app/dashboard/client.tsx#L58)、[文档导入的服务商配置](../../src/app/app/dashboard/resumes/ResumeWorkbench.tsx#L420)、[字段润色](../../src/components/editor/Field.tsx#L141)与[语法检查](../../src/components/preview/PreviewDock.tsx#L111)。保留源码，新流程不走旧模型接口。上游 OrcaRouter 是模型服务，与 PRD 参考的 Orca 桌面应用分开处理。 |
 
 ## 5. 建议优先回归

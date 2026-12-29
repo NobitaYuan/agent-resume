@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { appOrigin, home, isAppPage } from "./paths.cjs";
 import { restrictSession, serveClient } from "./protocol.cjs";
 import { savePdf } from "./pdf.cjs";
+import { registerResumeFiles } from "./resume-ipc.cjs";
 
 app.setName("AgentResume");
 app.setAppUserModelId("app.agentresume.desktop");
@@ -43,6 +44,7 @@ async function start() {
   const printSession = session.fromPartition("printing");
   restrictSession(printSession);
   await serveClient(printSession, devOrigin ? join(app.getAppPath(), "public") : client, true);
+  await registerResumeFiles(() => editor, origin);
 
   let printing = false;
   ipcMain.handle("resume:export-pdf", async (event, payload: unknown) => {

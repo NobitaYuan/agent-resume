@@ -2,7 +2,7 @@
 import { DateInput } from "@heroui/date-input";
 import { HeroUIProvider } from "@heroui/react";
 import { CalendarDate, parseDate } from "@internationalized/date";
-import { useState } from "react";
+import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 
 import { useLocale } from "@/i18n/compat/client";
@@ -42,6 +42,9 @@ const parseRange = (rangeValue: string) => {
   if (rangeValue.includes(SEPARATOR)) {
     [startStr, endStr] = rangeValue.split(SEPARATOR);
   } else {
+    // A single ISO month (2024-05) contains a dash but has no end date.
+    const start = parsePart(rangeValue);
+    if (start) return { start, end: null };
     const match = rangeValue.match(/^([^\s]+)\s*(?:-|–|—)\s*([^\s]+)$/);
     if (match) {
       startStr = match[1];
@@ -62,9 +65,7 @@ export function UnifiedDateRangeInput({
   const currentLocale = useLocale();
   const dateLocale = currentLocale === "en" ? "en-US" : "zh-CN";
 
-  const [range, setRange] = useState<{ start: CalendarDate | null; end: CalendarDate | null }>(
-    () => parseRange(value)
-  );
+  const range = useMemo(() => parseRange(value), [value]);
 
   const isPresent = value.includes("至今") || value.includes("Present");
 
@@ -91,22 +92,6 @@ export function UnifiedDateRangeInput({
     onChange(`${startStr}${SEPARATOR}${endStr}`);
   };
 
-  const handleStartChange = (newStart: CalendarDate | null) => {
-    setRange((prev) => {
-      const next = { start: newStart, end: prev.end };
-      updateValue(next.start, next.end);
-      return next;
-    });
-  };
-
-  const handleEndChange = (newEnd: CalendarDate | null) => {
-    setRange((prev) => {
-      const next = { start: prev.start, end: newEnd };
-      updateValue(next.start, next.end);
-      return next;
-    });
-  };
-
   return (
     <div className={cn("w-full", className)}>
       <HeroUIProvider locale={dateLocale}>
@@ -114,7 +99,7 @@ export function UnifiedDateRangeInput({
           <div className="flex-1">
             <DateInput
               value={range.start}
-              onChange={handleStartChange}
+              onChange={newStart => updateValue(newStart, range.end)}
               variant="bordered"
               granularity={"month" as any}
               shouldForceLeadingZeros
@@ -130,7 +115,7 @@ export function UnifiedDateRangeInput({
           <div className="flex-1 relative">
             <DateInput
               value={isPresent ? null : range.end}
-              onChange={handleEndChange}
+              onChange={newEnd => updateValue(range.start, newEnd)}
               variant="bordered"
               granularity={"month" as any}
               shouldForceLeadingZeros

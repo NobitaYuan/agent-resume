@@ -2,8 +2,11 @@ import React, { useState } from "react";
 import { useTranslations, useLocale } from "@/i18n/compat/client";
 import { Download, Loader2, ChevronDown, ShieldCheck, Sparkles } from "lucide-react";
 import { useResumeStore } from "@/store/useResumeStore";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { isDesktopApp } from "@/lib/desktop";
+import { exportDesktopJson, flushDesktopResume } from "@/lib/desktopResumes";
+import type { ResumeData } from "@/types/resume";
 import {
   exportResumeAsJson,
   exportResumeAsMarkdown,
@@ -152,7 +155,6 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
   const [isPrinting, setIsPrinting] = useState(false);
   const [isExportingJson, setIsExportingJson] = useState(false);
   const [isExportingMarkdown, setIsExportingMarkdown] = useState(false);
-  const title = useResumeStore((state) => state.activeResume?.title);
   const pagePadding = useResumeStore(
     (state) => state.activeResume?.globalSettings?.pagePadding || 0
   );
@@ -164,50 +166,67 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
   const desktopPdf = isDesktopApp();
   const tBasicField = useTranslations("workbench.basicPanel.basicFields");
 
-  const handleExport = async () => {
-    await exportToPdf({
-      elementId: "resume-preview",
-      title: title || "resume",
-      pagePadding,
-      fontFamily,
-      onStart: () => setIsExporting(true),
-      onEnd: () => setIsExporting(false),
-      successMessage: t("toast.success"),
-      errorMessage: t("toast.error")
-    });
+  // A completed save may have merged an external change. Wait for the updated
+  // preview, and never export a different binding if the route changed.
+  const withSavedResume = async (
+    setBusy: (value: boolean) => void,
+    run: (resume: ResumeData) => void | Promise<void>,
+  ) => {
+    const id = useResumeStore.getState().activeResumeId;
+    if (!id) return;
+    setBusy(true);
+    try {
+      if (desktopPdf) {
+        await flushDesktopResume(id);
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      }
+      const { activeResumeId, activeResume } = useResumeStore.getState();
+      if (activeResumeId === id && activeResume) await run(activeResume);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("toast.error"));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleLongPageExport = async () => {
-    await exportToLongPagePdf({
-      elementId: "resume-preview",
-      title: title || "resume",
-      pagePadding,
-      fontFamily,
-      onStart: () => setIsExportingLongPage(true),
-      onEnd: () => setIsExportingLongPage(false),
-      successMessage: t("toast.success"),
-      errorMessage: t("toast.error")
-    });
-  };
+  const previewOptions = (resume: ResumeData) => ({
+    elementId: "resume-preview",
+    title: resume.title || "resume",
+    pagePadding: resume.globalSettings?.pagePadding || 0,
+    fontFamily: resume.globalSettings?.fontFamily,
+    successMessage: t("toast.success"),
+    errorMessage: t("toast.error"),
+  });
 
-  const handleLongPageImageExport = async () => {
-    await exportToLongPageImage({
-      elementId: "resume-preview",
-      title: title || "resume",
-      pagePadding,
-      fontFamily,
-      onStart: () => setIsExportingImage(true),
-      onEnd: () => setIsExportingImage(false),
+  const handleExport = () => withSavedResume(setIsExporting, resume =>
+    exportToPdf(previewOptions(resume)));
+  const handleLongPageExport = () => withSavedResume(setIsExportingLongPage, resume =>
+    exportToLongPagePdf(previewOptions(resume)));
+  const handleLongPageImageExport = () => withSavedResume(setIsExportingImage, resume =>
+    exportToLongPageImage({
+      ...previewOptions(resume),
       successMessage: t("toast.imageSuccess"),
       errorMessage: t("toast.imageError")
-    });
-  };
+    }));
 
-  const handleJsonExport = () => {
-    const activeResume = useResumeStore.getState().activeResume;
+  const handleJsonExport = async () => {
+    const { activeResumeId, activeResume } = useResumeStore.getState();
+    if (desktopPdf) {
+      if (!activeResumeId) return;
+      setIsExportingJson(true);
+      try {
+        const result = await exportDesktopJson(activeResumeId);
+        if (result === "saved") toast.success(t("toast.jsonSuccess"));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("toast.jsonError"));
+      } finally {
+        setIsExportingJson(false);
+      }
+      return;
+    }
     exportResumeAsJson({
       resume: activeResume,
-      title,
+      title: activeResume?.title,
       onStart: () => setIsExportingJson(true),
       onEnd: () => setIsExportingJson(false),
       successMessage: t("toast.jsonSuccess"),
@@ -215,13 +234,10 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
     });
   };
 
-  const handleMarkdownExport = () => {
-    const activeResume = useResumeStore.getState().activeResume;
+  const handleMarkdownExport = () => withSavedResume(setIsExportingMarkdown, (activeResume) => {
     exportResumeAsMarkdown({
       resume: activeResume,
-      title,
-      onStart: () => setIsExportingMarkdown(true),
-      onEnd: () => setIsExportingMarkdown(false),
+      title: activeResume.title,
       successMessage: t("toast.markdownSuccess"),
       errorMessage: t("toast.markdownError"),
       markdownOptions: {
@@ -237,7 +253,7 @@ const PdfExport = ({ children }: { children?: React.ReactNode }) => {
         }
       }
     });
-  };
+  });
 
   const handlePrint = async () => {
     const resumeContent = document.getElementById("resume-preview");

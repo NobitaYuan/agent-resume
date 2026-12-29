@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
 import { DEFAULT_TEMPLATES } from "@/config";
 import { initialResumeState } from "@/config/initialResumeData";
 import ResumeTemplateComponent from "@/components/templates";
@@ -16,6 +17,8 @@ import type { Translator } from "@/i18n/compat/utils";
 import type { ResumeData } from "@/types/resume";
 import type { ResumeTemplate } from "@/types/template";
 import { ChevronLeft, FilePlus, Sparkles, X } from "lucide-react";
+import { isDesktopApp } from "@/lib/desktop";
+import { DesktopLocation, useDesktopLocation } from "./DesktopLocation";
 
 interface CreateResumeModalProps {
     open: boolean;
@@ -198,10 +201,21 @@ export const CreateResumeModal = ({
     const locale = useLocale();
     const { snapshotMap } = useTemplateSnapshots(locale);
     const [previewTarget, setPreviewTarget] = useState<TemplateOption | null>(null);
+    const desktop = isDesktopApp();
+    const location = useDesktopLocation();
 
     const handleCreate = (template: TemplateOption) => {
-        onCreate(template.id);
-        setPreviewTarget(null);
+        if (desktop) location.create(template.id);
+        else {
+            onCreate(template.id);
+            setPreviewTarget(null);
+        }
+    };
+
+    const close = () => {
+        if (location.busy) return;
+        location.reset();
+        onOpenChange(false);
     };
 
     // Close preview when dialog closes
@@ -213,8 +227,11 @@ export const CreateResumeModal = ({
     }, [open]);
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent hideClose className="max-w-[1100px] w-[95vw] h-[90vh] sm:h-[85vh] p-0 overflow-hidden bg-white/95 dark:bg-popover backdrop-blur-2xl border-white/20 dark:border-border shadow-2xl rounded-[2rem] flex flex-col">
+        <Dialog open={open} onOpenChange={next => next ? onOpenChange(true) : close()}>
+            <DialogContent hideClose className={cn(
+                "w-[95vw] p-0 bg-white/95 dark:bg-popover backdrop-blur-2xl border-white/20 dark:border-border shadow-2xl rounded-[2rem] flex flex-col",
+                location.canCreate ? "max-w-[1100px] h-[90vh] sm:h-[85vh] overflow-hidden" : "max-w-2xl max-h-[85vh] overflow-auto"
+            )}>
                 {/* We keep an empty DialogTitle to satisfy accessibility requirements without taking up space */}
                 <DialogTitle className="sr-only">{t("dashboard.resumes.createDialog.title")}</DialogTitle>
 
@@ -226,7 +243,8 @@ export const CreateResumeModal = ({
                         </div>
                         <button
                             type="button"
-                            onClick={() => onOpenChange(false)}
+                            disabled={location.busy}
+                            onClick={close}
                             aria-label={t("common.cancel")}
                             className="p-2 -mr-2 rounded-full hover:bg-gray-100 dark:hover:bg-secondary transition-colors"
                         >
@@ -234,7 +252,12 @@ export const CreateResumeModal = ({
                         </button>
                     </div>
 
-                    <div className="flex-1 min-h-0 relative w-full">
+                    {desktop && (
+                        <div className="px-8 pb-6">
+                            <DesktopLocation location={location} />
+                        </div>
+                    )}
+                    {location.canCreate && <div className="flex-1 min-h-0 relative w-full">
                         <ScrollArea className="h-full w-full">
                             <div className="px-8 pb-10 max-w-7xl mx-auto space-y-7">
                                 {/* SECTION 1: BLANK TEMPLATE */}
@@ -247,6 +270,15 @@ export const CreateResumeModal = ({
                                     </div>
                                     <motion.div
                                         layoutId={`card-container-blank`}
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-disabled={location.busy}
+                                        onKeyDown={event => {
+                                            if (event.key === "Enter" || event.key === " ") {
+                                                event.preventDefault();
+                                                handleCreate(BLANK_TEMPLATE);
+                                            }
+                                        }}
                                         onClick={() => handleCreate(BLANK_TEMPLATE)}
                                         className="group cursor-pointer rounded-xl sm:rounded-2xl border border-gray-200/60 dark:border-border/60 shadow-sm bg-gray-50/50 dark:bg-card/50 hover:bg-white dark:hover:bg-card hover:border-primary/50 dark:hover:border-primary/50 transition-colors p-3.5 sm:p-4 flex items-center gap-4"
                                     >
@@ -324,7 +356,7 @@ export const CreateResumeModal = ({
                                 </section>
                             </div>
                         </ScrollArea>
-                    </div>
+                    </div>}
 
                     {/* OVERLAY LARGE PREVIEW (Shared Layout Animation) */}
                     <AnimatePresence>
@@ -393,6 +425,7 @@ export const CreateResumeModal = ({
                                         <div className="space-y-4">
                                             <Button
                                                 size="lg"
+                                                disabled={location.busy}
                                                 className="w-full h-14 text-lg font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/25 transition-colors"
                                                 onClick={() => handleCreate(previewTarget)}
                                             >

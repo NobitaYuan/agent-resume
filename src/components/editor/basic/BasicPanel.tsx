@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { PlusCircle, GripVertical, Trash2, Eye, EyeOff, Underline } from "lucide-react";
 import { Reorder, AnimatePresence, motion } from "framer-motion";
 import { useTranslations } from "@/i18n/compat/client";
@@ -308,46 +308,48 @@ const BasicFieldRow: React.FC<BasicFieldRowProps> = React.memo(
   }
 );
 
+// Keep only the pending drag order locally. Restores, undo and external edits
+// can replace the field values without remounting inputs or moving focus.
+function useFieldOrder<T extends BasicFieldType | CustomFieldType>(source: T[] | undefined) {
+  const fields = useMemo(() => (source ?? []).map(field =>
+    field.visible === undefined ? { ...field, visible: true } : field
+  ), [source]);
+  const [order, setOrder] = useState<string[]>([]);
+  const pending = useRef<string[]>([]);
+  const ordered = useCallback((ids: string[]) => {
+    if (!ids.length) return fields;
+    const ranks = new Map(ids.map((id, index) => [id, index]));
+    return [...fields].sort((a, b) =>
+      (ranks.get(a.id) ?? ids.length) - (ranks.get(b.id) ?? ids.length));
+  }, [fields]);
+
+  const reorder = useCallback((rows: T[]) => {
+    pending.current = rows.map(row => row.id);
+    setOrder(pending.current);
+  }, []);
+
+  const finish = useCallback(() => {
+    if (!pending.current.length) return;
+    const next = ordered(pending.current);
+    pending.current = [];
+    setOrder([]);
+    if (next.some((field, index) => field.id !== fields[index].id)) return next;
+  }, [fields, ordered]);
+
+  return [ordered(order), reorder, finish] as const;
+}
+
 const BasicPanel: React.FC = () => {
   const basic = useResumeStore((state) => state.activeResume?.basic);
   const updateBasicInfo = useResumeStore((state) => state.updateBasicInfo);
-  const [customFields, setCustomFields] = useState<CustomFieldType[]>(
-    basic?.customFields?.map((field) => ({
-      ...field,
-      visible: field.visible ?? true,
-    })) || []
-  );
-  const [basicFields, setBasicFields] = useState<BasicFieldType[]>(() => {
-    if (!basic?.fieldOrder) {
-      return DEFAULT_FIELD_ORDER;
-    }
-    return basic.fieldOrder.map((field) => ({
-      ...field,
-      visible: field.visible ?? true,
-    }));
-  });
-  const basicFieldsRef = useRef(basicFields);
-  const customFieldsRef = useRef(customFields);
+  const [customFields, handleCustomFieldsReorder, finishCustom] = useFieldOrder(basic?.customFields);
+  const [basicFields, handleBasicReorder, finishBasic] = useFieldOrder(basic?.fieldOrder ?? DEFAULT_FIELD_ORDER);
   const t = useTranslations("workbench.basicPanel");
 
-  useEffect(() => {
-    basicFieldsRef.current = basicFields;
-  }, [basicFields]);
-
-  useEffect(() => {
-    customFieldsRef.current = customFields;
-  }, [customFields]);
-
-  const handleBasicReorder = useCallback((newOrder: BasicFieldType[]) => {
-    basicFieldsRef.current = newOrder;
-    setBasicFields(newOrder);
-  }, []);
-
   const commitBasicReorder = useCallback(() => {
-    updateBasicInfo({
-      fieldOrder: basicFieldsRef.current,
-    });
-  }, [updateBasicInfo]);
+    const fieldOrder = finishBasic();
+    if (fieldOrder) updateBasicInfo({ fieldOrder });
+  }, [finishBasic, updateBasicInfo]);
 
   const handleFieldValueChange = useCallback(
     (key: BasicFieldType["key"], value: string) => {
@@ -380,21 +382,19 @@ const BasicPanel: React.FC = () => {
 
   const toggleFieldVisibility = useCallback(
     (fieldId: string, isVisible: boolean) => {
-      const newFields = basicFieldsRef.current.map((field) =>
+      const newFields = basicFields.map((field) =>
         field.id === fieldId ? { ...field, visible: isVisible } : field
       );
-      basicFieldsRef.current = newFields;
-      setBasicFields(newFields);
       updateBasicInfo({
         fieldOrder: newFields,
       });
     },
-    [updateBasicInfo]
+    [basicFields, updateBasicInfo]
   );
 
   const deleteBasicField = useCallback(
     (fieldId: string) => {
-      const fieldToDelete = basicFieldsRef.current.find(
+      const fieldToDelete = basicFields.find(
         (field) => field.id === fieldId
       );
       if (
@@ -404,16 +404,14 @@ const BasicPanel: React.FC = () => {
         return;
       }
 
-      const updatedFields = basicFieldsRef.current.filter(
+      const updatedFields = basicFields.filter(
         (field) => field.id !== fieldId
       );
-      basicFieldsRef.current = updatedFields;
-      setBasicFields(updatedFields);
       updateBasicInfo({
         fieldOrder: updatedFields,
       });
     },
-    [updateBasicInfo]
+    [basicFields, updateBasicInfo]
   );
 
   const addCustomField = useCallback(() => {
@@ -425,55 +423,34 @@ const BasicPanel: React.FC = () => {
       visible: true,
       displayLabel: false,
     };
-    const updatedFields = [...customFieldsRef.current, fieldToAdd];
-    customFieldsRef.current = updatedFields;
-    setCustomFields(updatedFields);
-    updateBasicInfo({
-      customFields: updatedFields,
-    });
-  }, [updateBasicInfo]);
+    updateBasicInfo({ customFields: [...customFields, fieldToAdd] });
+  }, [customFields, updateBasicInfo]);
 
   const updateCustomField = useCallback(
     (updatedField: CustomFieldType) => {
-      const updatedFields = customFieldsRef.current.map((field) =>
+      const updatedFields = customFields.map((field) =>
         field.id === updatedField.id ? updatedField : field
       );
-      customFieldsRef.current = updatedFields;
-      setCustomFields(updatedFields);
       updateBasicInfo({
         customFields: updatedFields,
       });
     },
-    [updateBasicInfo]
+    [customFields, updateBasicInfo]
   );
 
   const deleteCustomField = useCallback(
     (id: string) => {
-      const updatedFields = customFieldsRef.current.filter(
-        (field) => field.id !== id
-      );
-      customFieldsRef.current = updatedFields;
-      setCustomFields(updatedFields);
       updateBasicInfo({
-        customFields: updatedFields,
+        customFields: customFields.filter((field) => field.id !== id),
       });
     },
-    [updateBasicInfo]
-  );
-
-  const handleCustomFieldsReorder = useCallback(
-    (newOrder: CustomFieldType[]) => {
-      customFieldsRef.current = newOrder;
-      setCustomFields(newOrder);
-    },
-    []
+    [customFields, updateBasicInfo]
   );
 
   const commitCustomFieldsReorder = useCallback(() => {
-    updateBasicInfo({
-      customFields: customFieldsRef.current,
-    });
-  }, [updateBasicInfo]);
+    const customFields = finishCustom();
+    if (customFields) updateBasicInfo({ customFields });
+  }, [finishCustom, updateBasicInfo]);
 
   return (
     <div className="space-y-6 p-6">

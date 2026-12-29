@@ -4,6 +4,34 @@ import { chromium } from "playwright";
 
 const origin = process.env.PREVIEW_TEST_URL || "http://127.0.0.1:3000";
 
+test("removing a custom section and its content is a single undoable edit", { timeout: 30_000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/__resume-storage-test__*", route => route.fulfill({
+    contentType: "text/html", body: "<!doctype html><title>Section test</title>",
+  }));
+  await page.goto(`${origin}/__resume-storage-test__`);
+  const steps = await page.evaluate(async () => {
+    const { useResumeStore } = await import("/src/store/useResumeStore.ts");
+    const state = useResumeStore.getState;
+    state().createResume(null);
+    const id = "custom-test";
+    state().createCustomSection({ id, title: "Test", order: 10, enabled: true, icon: "+" });
+    const read = () => {
+      const { menuSections, customData } = state().activeResume;
+      return [menuSections.some(section => section.id === id), customData[id]?.length ?? 0];
+    };
+    state().updateMenuSections(state().activeResume.menuSections.filter(section => section.id !== id));
+    const deleted = read();
+    state().undo();
+    const restored = read();
+    state().redo();
+    return [deleted, restored, read()];
+  });
+  assert.deepEqual(steps, [[false, 0], [true, 1], [false, 0]]);
+});
+
 test("quota-limited migration preserves data across a real page lifecycle", { timeout: 30_000 }, async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

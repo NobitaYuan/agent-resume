@@ -1,5 +1,5 @@
 import SectionIcon from "@/components/shared/SectionIcon";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { Layout, Type, SpaceIcon, Palette, Zap } from "lucide-react";
 import debounce from "lodash/debounce";
@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import LayoutSetting from "./layout/LayoutSetting";
 import { useShallow } from "zustand/react/shallow";
 import { useResumeStore } from "@/store/useResumeStore";
+import { isDesktopApp } from "@/lib/desktop";
 import { cn, normalizeDateFormat } from "@/lib/utils";
 import { THEME_COLORS, MenuSection, ResumeDateFormat } from "@/types/resume";
 import { ColorPicker } from "@/components/ui/color-picker";
@@ -90,7 +91,6 @@ export function SidePanel({
     setThemeColor,
     reorderSections,
     createCustomSection,
-    removeCustomData,
   } = useResumeStore(
     useShallow((state) => ({
       menuSections: state.activeResume?.menuSections,
@@ -105,7 +105,6 @@ export function SidePanel({
       setThemeColor: state.setThemeColor,
       reorderSections: state.reorderSections,
       createCustomSection: state.createCustomSection,
-      removeCustomData: state.removeCustomData,
     }))
   );
 
@@ -148,13 +147,11 @@ export function SidePanel({
     { value: "loose", label: t("typography.lineHeight.loose") },
   ];
 
-  const debouncedSetColor = useMemo(
-    () =>
-      debounce((value: string) => {
-        setThemeColor(value);
-      }, 100),
-    []
-  );
+  const resumeId = useResumeStore(state => state.activeResumeId);
+  const debouncedSetColor = useMemo(() => debounce((value: string) => {
+    if (resumeId === useResumeStore.getState().activeResumeId) setThemeColor(value);
+  }, 100), [resumeId, setThemeColor]);
+  useEffect(() => () => debouncedSetColor.cancel(), [debouncedSetColor]);
 
   const generateCustomSectionId = (
     menuSections: MenuSection[],
@@ -203,7 +200,6 @@ export function SidePanel({
             setActiveSection={setActiveSection}
             toggleSectionVisibility={toggleSectionVisibility}
             updateMenuSections={updateMenuSections}
-            removeCustomData={removeCustomData}
             reorderSections={reorderSections}
           />
 
@@ -270,7 +266,7 @@ export function SidePanel({
           action={
             <ColorPicker
               value={themeColor}
-              onChange={(value) => debouncedSetColor(value)}
+              onChange={isDesktopApp() ? setThemeColor : debouncedSetColor}
               className={cn(
                 "h-7 w-auto px-3 py-0 rounded-full border shadow-none transition-all flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1 focus:ring-offset-background",
                 !THEME_COLORS.includes(themeColor)

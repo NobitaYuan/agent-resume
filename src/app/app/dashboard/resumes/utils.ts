@@ -4,19 +4,6 @@ import { DEFAULT_TEMPLATES } from "@/config";
 import { PUBLICATION_STATUSES, hasPublicationContent } from "@/lib/publication";
 import type { CustomItem, Publication } from "@/types/resume";
 
-// A native export already contains formatted HTML, hidden sections and custom
-// fields. Check its shape without coercing it through the AI import schema.
-export function isNativeResume(value: unknown): boolean {
-  const record = (field: unknown): field is Record<string, unknown> =>
-    field !== null && typeof field === "object" && !Array.isArray(field);
-  if (!record(value) || !record(value.basic)) return false;
-  if (value.title !== undefined && typeof value.title !== "string") return false;
-  if (value.globalSettings !== undefined && !record(value.globalSettings)) return false;
-  const lists = [value.basic.customFields, value.menuSections, value.education, value.experience,
-    value.projects, value.publications, value.certificates];
-  return lists.every(list => list === undefined || (Array.isArray(list) && list.every(record)));
-}
-
 export const escapeHtml = (value: string) =>
   value
     .replace(/&/g, "&amp;")

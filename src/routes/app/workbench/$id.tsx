@@ -1,4 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect, useBlocker } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { isDesktopApp } from "@/lib/desktop";
+import { flushDesktopEdits, startDesktopResumes } from "@/lib/desktopResumes";
 import { useEffect } from "react";
 import WorkbenchPage from "@/app/app/workbench/[id]/page";
 import { useResumeStore } from "@/store/useResumeStore";
@@ -12,8 +15,11 @@ export const Route = createFileRoute("/app/workbench/$id")({
     meta: [{ name: "robots", content: "noindex,nofollow" }]
   }),
   ssr: false,
-  loader: async () => {
-    await loadRichTextEditor();
+  loader: async ({ params }) => {
+    await Promise.all([loadRichTextEditor(), startDesktopResumes()]);
+    if (isDesktopApp() && !useResumeStore.getState().resumes[params.id]) {
+      throw redirect({ to: "/app/dashboard/resumes", replace: true });
+    }
   },
   pendingMs: 0,
   pendingMinMs: 0,
@@ -39,6 +45,15 @@ function WorkbenchLoadError() {
 
 function WorkbenchRoutePage() {
   const { id } = Route.useParams();
+  const activeId = useResumeStore(state => state.activeResumeId);
+  useBlocker({
+    disabled: !isDesktopApp(),
+    enableBeforeUnload: false,
+    shouldBlockFn: async () => {
+      try { await flushDesktopEdits(); return false; }
+      catch (error) { toast.error((error as Error).message); return true; }
+    },
+  });
   const setActiveResume = useResumeStore((state) => state.setActiveResume);
   const fontFamily = useResumeStore((state) => state.resumes[id]?.globalSettings?.fontFamily);
 
@@ -55,5 +70,6 @@ function WorkbenchRoutePage() {
     });
   }, [id, fontFamily]);
 
+  if (isDesktopApp() && activeId !== id) return <WorkbenchLoading />;
   return <WorkbenchPage />;
 }

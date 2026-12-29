@@ -19,7 +19,10 @@ await build({
   config: {
     appId: "app.agentresume.desktop",
     productName,
-    directories: { app: "build/desktop", output: "build/release" },
+    directories: {
+      app: "build/desktop",
+      output: process.argv.includes("--preview") ? "build/release-preview" : "build/release",
+    },
     electronVersion: require("electron/package.json").version,
     electronDist: process.platform === "darwin" ? undefined : dirname(electron),
     win: { icon: "public/icon.png" },

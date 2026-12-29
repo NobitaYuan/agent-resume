@@ -23,7 +23,12 @@ const CertificatesPanel = () => {
         (state) => state.updateCertificatesBatch
     );
     const addCertificate = useResumeStore((state) => state.addCertificate);
+    const resumeId = useResumeStore((state) => state.activeResumeId);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    // Several files can finish in parallel. Invalidate the entire batch only
+    // when leaving this editor, not when the next file starts.
+    const batch = useRef(0);
+    useEffect(() => () => { batch.current += 1; }, [resumeId]);
 
     const handleCreateCertificate = (url: string) => {
         const newCert: Certificate = {
@@ -35,6 +40,9 @@ const CertificatesPanel = () => {
     };
 
     const handleFile = async (file: File) => {
+        const generation = batch.current;
+        const isCurrent = () => generation === batch.current &&
+            resumeId === useResumeStore.getState().activeResumeId;
         if (!file.type.startsWith("image/")) {
             toast.error("Format error"); // Or use i18n
             return;
@@ -54,9 +62,9 @@ const CertificatesPanel = () => {
             } else {
                 imageData = await compressImage(file, 1200, 1200, 0.8);
             }
-            handleCreateCertificate(imageData);
+            if (isCurrent()) handleCreateCertificate(imageData);
         } catch (e) {
-            toast.error("Upload error");
+            if (isCurrent()) toast.error("Upload error");
         }
     };
 
@@ -78,7 +86,7 @@ const CertificatesPanel = () => {
         };
         document.addEventListener("paste", handlePaste);
         return () => document.removeEventListener("paste", handlePaste);
-    }, [activeSection]);
+    }, [activeSection, resumeId]);
 
     return (
         <div className={cn("space-y-4 px-4 py-4 rounded-lg bg-card border-border")}>

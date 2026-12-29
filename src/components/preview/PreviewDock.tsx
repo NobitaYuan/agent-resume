@@ -20,6 +20,8 @@ import { motion } from "framer-motion";
 import { useTranslations } from "@/i18n/compat/client";
 import { useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
+import { flushDesktopResume } from "@/lib/desktopResumes";
+import { DesktopCopyDialog } from "@/app/app/dashboard/resumes/DesktopCopyDialog";
 import { Dock, DockIcon } from "@/components/magicui/dock";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,6 +101,8 @@ const PreviewDock = ({
   const duplicateResume = useResumeStore((state) => state.duplicateResume);
   const setActiveResume = useResumeStore((state) => state.setActiveResume);
   const activeResumeId = useResumeStore((state) => state.activeResumeId);
+  const title = useResumeStore((state) => state.activeResume?.title);
+  const [copyId, setCopyId] = useState<string | null>(null);
   const autoOnePage = useResumeStore((state) =>
     Boolean(state.activeResume?.globalSettings?.autoOnePage)
   );
@@ -139,9 +143,14 @@ const PreviewDock = ({
     window.open(GITHUB_REPO_URL, "_blank");
   };
 
-  const handleCopyResume = useCallback(() => {
+  const handleCopyResume = useCallback(async () => {
     if (!activeResumeId) return;
     try {
+      if (desktop) {
+        await flushDesktopResume(activeResumeId);
+        if (activeResumeId === useResumeStore.getState().activeResumeId) setCopyId(activeResumeId);
+        return;
+      }
       const newId = duplicateResume(activeResumeId);
       const targetPath = `/app/workbench/${newId}`;
       setActiveResume(newId);
@@ -154,12 +163,20 @@ const PreviewDock = ({
         }
       });
     } catch (error) {
-      toast.error(t("copyResume.error"));
+      toast.error(desktop && error instanceof Error ? error.message : t("copyResume.error"));
     }
-  }, [activeResumeId, duplicateResume, router, setActiveResume, t]);
+  }, [activeResumeId, desktop, duplicateResume, router, setActiveResume, t]);
 
   return (
     <>
+      {desktop && copyId && copyId === activeResumeId && (
+        <DesktopCopyDialog
+          open
+          onOpenChange={open => { if (!open) setCopyId(null); }}
+          bindingId={copyId}
+          title={title ?? ""}
+        />
+      )}
       <div className="hidden md:flex flex-col items-center fixed top-1/2 right-3 transform -translate-y-1/2 z-[50]">
         <TooltipProvider delayDuration={0}>
           <Dock className="bg-background/80 border border-border/40 shadow-xl mb-0">
@@ -262,7 +279,9 @@ const PreviewDock = ({
               <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <div
+                    <button
+                      type="button"
+                      aria-label={t("copyResume.tooltip")}
                       className={cn(
                         "flex cursor-pointer h-7 w-7 items-center justify-center rounded-lg",
                         "hover:bg-gray-100/50 dark:hover:bg-secondary/50"
@@ -270,7 +289,7 @@ const PreviewDock = ({
                       onClick={handleCopyResume}
                     >
                       <Copy className="h-4 w-4" />
-                    </div>
+                    </button>
                   </TooltipTrigger>
                   <TooltipContent side="left" sideOffset={10}>
                     <p>{t("copyResume.tooltip")}</p>

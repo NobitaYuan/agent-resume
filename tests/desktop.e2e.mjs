@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -88,10 +88,11 @@ async function checkPrintDialog(app, page) {
     const canceled = await window.agentResume.exportPdf(payload);
     const invalid = await window.agentResume.exportPdf({ ...payload, margin: -1 })
       .then(() => "accepted", () => "rejected");
-    return { canceled, invalid, node: typeof window.require, bridge: Object.keys(window.agentResume) };
+    return { canceled, invalid, node: typeof window.require, bridge: Object.keys(window.agentResume).sort() };
   });
   assert.deepEqual(result, {
-    canceled: "cancelled", invalid: "rejected", node: "undefined", bridge: ["exportPdf"],
+    canceled: "cancelled", invalid: "rejected", node: "undefined",
+    bridge: ["exportPdf", "onResumeChange", "resumes", "saveBeforeUnload"],
   });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 }
@@ -190,11 +191,16 @@ async function exportFromDialog(page, format, path) {
 }
 
 async function exportJson(app, page, path) {
-  await app.evaluate(({ session }, filePath) => {
-    session.defaultSession.once("will-download", (_, item) => item.setSavePath(filePath));
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, path);
   const saved = JSON.parse(await exportFromDialog(page, "JSON配置", path));
-  assert.equal(saved.id, new URL(page.url()).pathname.split("/").at(-1));
+  const bindingId = new URL(page.url()).pathname.split("/").at(-1);
+  const records = await page.evaluate(() => window.agentResume.resumes.list());
+  const record = records.find(entry => entry.bindingId === bindingId);
+  assert.notEqual(saved.id, bindingId);
+  assert.equal(saved.id, record.documentId);
+  assert.deepEqual(saved, JSON.parse(await readFile(join(record.directory, "resume.json"), "utf8")));
   return saved;
 }
 
@@ -247,6 +253,10 @@ async function verifyPdf(app, page, path, { markers, photo = false }) {
 async function runDesktop(profile, check) {
   const executablePath = process.env.AGENTRESUME_TEST_EXE;
   const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(HOME|USERPROFILE|AGENTRESUME_DEV_ORIGIN|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
+  }
+  env.USERPROFILE = env.HOME = dirname(profile);
   if (executablePath && process.platform === "win32") {
     // Windows accepts both Path and PATH. Remove inherited developer tools from either spelling.
     for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
@@ -260,6 +270,7 @@ async function runDesktop(profile, check) {
   try {
     if (executablePath) assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
     assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), profile);
+    assert.equal(await app.evaluate(() => process.getBuiltinModule("os").homedir()), dirname(profile));
     const remote = [];
     await app.context().route(/^https?:\/\//, route => {
       const request = route.request();
@@ -308,5 +319,67 @@ test("desktop launch, language, manual edits, offline export and restart", { tim
     const saved = await exportJson(app, page, join(dir, "重启后.json"));
     assert.equal(saved.basic.name, name);
     assert.equal(saved.title, title);
+  });
+});
+
+test("P1 migration, failed write retry, and closing with a pending edit", { timeout: 90_000 }, async t => {
+  const temp = resolve(tmpdir());
+  const dir = await mkdtemp(join(temp, "agentresume-migration-"));
+  const profile = join(dir, "profile");
+  t.after(async () => {
+    assert.equal(dirname(dir), temp);
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const old = { id: "demo", title: "旧版迁移测试", basic: { name: "原姓名" } };
+  const path = join(dir, "AgentResume", old.title, "resume.json");
+  const read = async () => JSON.parse(await readFile(path, "utf8"));
+  await runDesktop(profile, async (_app, page) => {
+    await page.evaluate(data => {
+      localStorage.setItem("magic-resume-index", JSON.stringify({ ids: [data.id], activeResumeId: data.id, version: 0 }));
+      localStorage.setItem("magic-resume-doc:" + data.id, JSON.stringify(data));
+    }, old);
+    await page.reload();
+    const migrate = page.getByRole("button", { name: "迁移简历" });
+    await migrate.waitFor();
+    await assert.rejects(read(), { code: "ENOENT" });
+    await migrate.click();
+    await page.getByText(old.title, { exact: true }).click();
+    await page.waitForURL(workbench);
+    const field = page.getByPlaceholder("请输入姓名", { exact: true });
+    assert.equal(await field.inputValue(), old.basic.name);
+    const original = await read();
+    assert.notEqual(original.id, old.id);
+    await writeFile(path, "{");
+    const header = page.locator("header");
+    await header.getByText(/简历文件损坏/).waitFor();
+    await field.fill("失败时保留");
+    await header.getByText("保存失败", { exact: true }).waitFor();
+    await header.getByText("AgentResume").click();
+    await page.locator("[data-sonner-toast][data-type=error]").first().waitFor();
+    assert.match(page.url(), workbench);
+    assert.equal(await field.inputValue(), "失败时保留");
+    assert.equal(await readFile(path, "utf8"), "{");
+    await writeFile(path, JSON.stringify({ ...original, title: "外部保留" }));
+    await header.getByText("保存失败", { exact: true }).click();
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+    await header.getByText("已保存", { exact: true }).waitFor();
+    assert.equal((await read()).basic.name, "失败时保留");
+    assert.equal((await read()).title, "外部保留");
+    await page.keyboard.press("Escape");
+    const undo = header.getByRole("button", { name: "撤销", exact: true });
+    assert.equal(await undo.isDisabled(), true, "Undo must not reapply a stale pre-external snapshot");
+    await field.fill("下一次手改");
+    await undo.click();
+    await header.getByText("已保存", { exact: true }).waitFor();
+    assert.equal((await read()).basic.name, "失败时保留");
+    assert.equal((await read()).title, "外部保留");
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("magic-resume-doc:demo"))), old);
+    await field.fill("退出前输入");
+  });
+  assert.equal((await read()).basic.name, "退出前输入");
+  await runDesktop(profile, async (_app, page) => {
+    await page.getByText("外部保留", { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-resume-id]").count(), 1);
+    assert.equal(await page.getByRole("button", { name: "迁移简历" }).count(), 0);
   });
 });
