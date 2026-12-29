@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
-import { watch, type FSWatcher } from "node:fs";
-import type { Binding, FileRecord, VersionSource } from "../bridge.cjs";
+import { dirname, join, relative } from "node:path";
+import { access, mkdir, realpath } from "node:fs/promises";
+import { constants, watch, type FSWatcher } from "node:fs";
+import type { Binding, DefaultLocation, FileRecord, NameChoice, NamePrompt, VersionSource } from "../bridge.cjs";
 import { Catalog, type Link } from "./catalog.cjs";
 import { changedSections, mergeEdit, sameDocument, type NativeDocument } from "./document.cjs";
 import { checkedDocument, copyMaterials, errorText, FileProblem, fileStamp, type Folder, identify,
-  newFolder, official, readCurrent, verifyFolder, writeDocument } from "./files.cjs";
+  containsPath, moveFolder, newFolder, official, pathExists, readCurrent, verifyFolder, writeDocument } from "./files.cjs";
+import { safeName } from "./folder-name.cjs";
 
 interface Entry {
   link: Link;
@@ -19,6 +21,15 @@ interface Entry {
 }
 
 const now = () => new Date().toISOString();
+const titleKey = (title: string) => title.trim().normalize("NFC").toLowerCase();
+
+// A choice ends the operation without writing anything. A retry must repeat
+// all checks because the user may leave the prompt open while the disk changes.
+export class NameRequired extends FileProblem {
+  constructor(readonly prompt: NamePrompt) {
+    super(prompt.kind === "name-conflict" ? "名称已被使用，请确认简历名称。" : "请确认是否同步修改文件夹名称。");
+  }
+}
 
 export class ResumeLibrary {
   private catalog: Catalog;
@@ -28,7 +39,8 @@ export class ResumeLibrary {
   private sequence = 0;
   private closed = false;
 
-  constructor(database: string, private root: string, private notify: (record: FileRecord) => void) {
+  constructor(private database: string, private root: string, private notify: (record: FileRecord) => void,
+              private trash?: (path: string) => Promise<void>) {
     this.catalog = new Catalog(database);
   }
 
@@ -47,8 +59,9 @@ export class ResumeLibrary {
   }
 
   private record(entry: Entry): FileRecord {
-    const { bindingId, directory, openedAt, documentId } = entry.link;
-    return { bindingId, directory, openedAt, documentId, status: entry.status, error: entry.error,
+    const { bindingId, directory, openedAt, documentId, managed } = entry.link;
+    return { bindingId, directory, openedAt, documentId, managed: managed === null ? null : !!managed,
+      status: entry.status, error: entry.error,
       document: entry.document, revision: entry.revision };
   }
 
@@ -147,8 +160,20 @@ export class ResumeLibrary {
     }).catch(() => {});
   }
 
+  private async classify(link: Link) {
+    if (link.managed !== null) return;
+    // Old P2 stored the source but not whether an import/create used a picker.
+    // A path alone is never enough evidence to move someone's materials.
+    const parent = await realpath(this.root).catch(() => this.root);
+    const initial = this.catalog.versions(link.bindingId).find(item => item.version === 1)?.source;
+    if (relative(parent, dirname(link.directory)) || initial === "opened") link.managed = 0;
+    else if (initial === "copied" || initial === "migrated" || link.legacyId) link.managed = 1;
+    if (link.managed !== null) this.catalog.put(link);
+  }
+
   async start() {
     for (const link of this.catalog.list()) {
+      await this.classify(link);
       const document = this.catalog.read(link.bindingId);
       const entry: Entry = { link, document, status: "ok", revision: ++this.sequence };
       this.entries.set(link.bindingId, entry);
@@ -165,11 +190,43 @@ export class ResumeLibrary {
   isRegistered(directory: string) { return !!this.catalog.find(directory)?.attached; }
   pendingLegacy(ids: string[]) { return ids.filter(id => !this.catalog.migrated(id)); }
 
+  defaultLocation(): DefaultLocation {
+    const folder = this.catalog.defaultFolder();
+    return { directory: folder?.directory ?? this.root, systemDirectory: this.root, custom: !!folder };
+  }
+
+  setDefaultLocation(folder: Folder | null) {
+    return this.serial("registration", async () => {
+      if (folder) {
+        await verifyFolder(folder);
+        await access(folder.directory, constants.W_OK);
+      }
+      this.catalog.setDefaultFolder(folder);
+      return this.defaultLocation();
+    });
+  }
+
+  private async creationParent(choice?: Folder) {
+    if (choice) {
+      await verifyFolder(choice);
+      return choice;
+    }
+    const folder = this.catalog.defaultFolder();
+    if (folder) {
+      // Never recreate a missing custom path on a different drive or mount.
+      try { await verifyFolder(folder); }
+      catch { throw new FileProblem("默认保存位置不可用或已被替换，请在「我的简历」右上角重新选择。"); }
+      return folder;
+    }
+    await mkdir(this.root, { recursive: true });
+    return identify(this.root);
+  }
+
   private register(folder: Folder, document: NativeDocument, source: VersionSource,
-                   existing?: Link, legacyId?: string) {
+                   existing?: Link, legacyId?: string, managed = false) {
     const bindingId = existing?.bindingId ?? randomUUID();
     const link: Link = { ...folder, bindingId, documentId: document.id, attached: 1, openedAt: now(),
-      legacyId: legacyId ?? existing?.legacyId ?? null };
+      managed: existing ? existing.managed : Number(managed), legacyId: legacyId ?? existing?.legacyId ?? null };
     this.catalog.put(link);
     const previous = existing && this.catalog.read(bindingId);
     const entry: Entry = { link, document: previous, status: "ok", revision: ++this.sequence };
@@ -191,6 +248,7 @@ export class ResumeLibrary {
         this.catalog.releaseDetachedPath(existing.bindingId);
         return this.register(folder, document, "opened");
       }
+      if (existing) await this.classify(existing);
       return this.register(folder, document, "opened", existing);
     });
   }
@@ -203,11 +261,51 @@ export class ResumeLibrary {
     });
   }
 
-  private async initialize(data: unknown, source: VersionSource, choice?: Folder, materials?: Folder, legacyId?: string) {
+  private async checkName(title: string, parent: string | null, name?: NameChoice, current?: Link) {
+    const taken = async (candidate: string) => {
+      if (!parent) return false;
+      const path = join(parent, safeName(candidate));
+      if (current && !relative(path, current.directory)) return false;
+      return this.isRegistered(path) || await pathExists(path);
+    };
+    const otherTitles = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (entry.document && entry.link.bindingId !== current?.bindingId) otherTitles.add(titleKey(entry.document.title));
+    }
+    const folderTaken = await taken(title);
+    if (!folderTaken && (name?.keepTitle === true || !otherTitles.has(titleKey(title)))) return;
+    // Keep enough room for the suggestion even for sanitized or very long names.
+    const stem = safeName(title).replace(/ \(\d+\)$/, "");
+    for (let i = 2; ; i++) {
+      const suffix = " (" + i + ")";
+      const suggestion = stem.slice(0, 80 - suffix.length) + suffix;
+      if (!otherTitles.has(titleKey(suggestion)) && !await taken(suggestion)) {
+        throw new NameRequired({ kind: "name-conflict", title, suggestion, folderTaken });
+      }
+    }
+  }
+
+  private async initialize(data: unknown, source: VersionSource, choice?: Folder, materials?: Folder,
+                           legacyId?: string, name?: NameChoice) {
     const candidate = checkedDocument(data);
     const time = now();
-    const document = { ...candidate, id: randomUUID(), createdAt: time, updatedAt: time };
-    const folder = choice ?? await newFolder(this.root, document.title, path => !!this.catalog.find(path));
+    const document = checkedDocument({ ...candidate, title: name?.title ?? candidate.title,
+      id: randomUUID(), createdAt: time, updatedAt: time });
+    // The picker grants a parent. Only open() and relocate() bind an existing folder directly.
+    const parent = await this.creationParent(choice);
+    if (materials && containsPath(materials.directory, parent.directory)) {
+      throw new FileProblem("默认保存位置在原简历目录内，请更改位置后再复制素材。");
+    }
+    await this.checkName(document.title, parent.directory, name);
+    let folder: Folder;
+    try { folder = await newFolder(parent, document.title); }
+    catch (error) {
+      // A different process may have claimed the name since the first check.
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        await this.checkName(document.title, parent.directory, name);
+      }
+      throw error;
+    }
     await verifyFolder(folder);
     const existing = this.catalog.find(folder.directory);
     if (existing?.attached || await fileStamp(official(folder))) {
@@ -216,31 +314,60 @@ export class ResumeLibrary {
     if (materials) await copyMaterials(materials, folder);
     await writeDocument(official(folder), document, null, folder);
     if (existing) this.catalog.releaseDetachedPath(existing.bindingId);
-    return this.register(folder, document, source, undefined, legacyId);
+    return this.register(folder, document, source, undefined, legacyId, true);
   }
 
-  create(data: unknown, source: "created" | "imported", choice?: Folder) {
-    return this.serial("registration", () => this.initialize(data, source, choice));
+  create(data: unknown, source: "created" | "imported", choice?: Folder, name?: NameChoice) {
+    return this.serial("registration", () => this.initialize(data, source, choice, undefined, undefined, name));
   }
 
-  migrate(legacyId: string, data: unknown) {
+  migrate(legacyId: string, data: unknown, name?: NameChoice) {
     return this.serial("registration", async () => this.catalog.migrated(legacyId)
-      ? null : this.initialize(data, "migrated", undefined, undefined, legacyId));
+      ? null : this.initialize(data, "migrated", undefined, undefined, legacyId, name));
   }
 
-  copy(id: string, materials: boolean) {
+  copy(id: string, materials: boolean, name?: NameChoice) {
     return this.serial("registration", () => this.serial(id, async () => {
       const entry = this.entry(id);
       await this.resync(entry);
       const document = this.ensureValid(entry);
       return this.initialize({ ...document, title: document.title + " - 副本" }, "copied",
-        undefined, materials ? entry.link : undefined);
+        undefined, materials ? entry.link : undefined, undefined, name);
     }));
   }
 
-  remove(id: string) {
+  private checkNested(link: Link) {
+    const parent = this.catalog.defaultFolder();
+    if (parent && containsPath(link.directory, parent.directory)) {
+      throw new FileProblem("此文件夹是默认保存位置或包含它，请先更改默认保存位置。");
+    }
+    if (this.catalog.list().some(other => other.bindingId !== link.bindingId &&
+        containsPath(link.directory, other.directory))) {
+      throw new FileProblem("此文件夹还包含其他已关联的简历，请先处理嵌套目录。");
+    }
+  }
+
+  remove(id: string, trashDirectory?: string) {
     return this.serial("registration", () => this.serial(id, async () => {
       const entry = this.entry(id);
+      if (trashDirectory !== undefined) {
+        const { directory } = entry.link;
+        // Renderer echoes the path shown at confirmation. Only use the verified
+        // binding as the target, even if the user moved it under an open dialog.
+        if (!this.trash || trashDirectory !== directory || containsPath(directory, this.root) ||
+            containsPath(directory, this.database) || directory === dirname(directory)) {
+          throw new FileProblem("该目录无法移至回收站，请检查路径或仅删除卡片。");
+        }
+        this.checkNested(entry.link);
+        await verifyFolder(entry.link);
+        this.stop(entry);
+        try { await this.trash(directory); }
+        catch (error) {
+          this.listen(entry);
+          if (error instanceof FileProblem) throw error;
+          throw new FileProblem("无法移至系统回收站，卡片已保留。请检查权限或文件占用。");
+        }
+      }
       this.catalog.put({ ...entry.link, attached: 0 });
       this.stop(entry);
       this.entries.delete(id);
@@ -254,7 +381,7 @@ export class ResumeLibrary {
       if (conflict && conflict.bindingId !== id) throw new FileProblem("该文件夹已有其他简历关联。");
       const { document, stamp } = await readCurrent(folder);
       if (document.id !== entry.link.documentId) throw new FileProblem("所选文件夹中的简历 ID 与原简历不一致。");
-      const link = { ...entry.link, ...folder, openedAt: now() };
+      const link = { ...entry.link, ...folder, openedAt: now(), managed: 0 };
       this.catalog.put(link);
       this.stop(entry);
       entry.link = link;
@@ -275,35 +402,88 @@ export class ResumeLibrary {
     return checkedDocument(doc);
   }
 
-  private async commit(entry: Entry, document: NativeDocument, source: "manual" | "restored", stamp: string | null) {
-    const next = checkedDocument({ ...document, updatedAt: now() });
-    await writeDocument(official(entry.link), next, stamp, entry.link);
+  private async commit(entry: Entry, document: NativeDocument, source: "manual" | "restored",
+                       stamp: string | null, name?: NameChoice) {
+    const next = checkedDocument({ ...document, title: name?.title ?? document.title, updatedAt: now() });
+    const original = entry.link;
+    let link = original;
+    if (next.title !== entry.document?.title) {
+      if (original.managed === null && typeof name?.manageFolder !== "boolean") {
+        throw new NameRequired({ kind: "legacy-folder", title: next.title, directory: original.directory });
+      }
+      const managed = original.managed ?? Number(name?.manageFolder === true);
+      const parent = managed ? dirname(original.directory) : null;
+      await this.checkName(next.title, parent, name, original);
+      const directory = parent ? join(parent, safeName(next.title)) : original.directory;
+      if (directory !== original.directory || managed !== original.managed) link = { ...original, directory, managed };
+    }
+    if (source === "manual" && entry.document && sameDocument(entry.document, next)) return this.record(entry);
+
+    const moving = link.directory !== original.directory;
+    if (moving) {
+      this.checkNested(original);
+      this.stop(entry);
+    }
+    let moved = false;
+    try {
+      if (moving) {
+        await moveFolder(original, link.directory);
+        moved = true;
+        const detached = this.catalog.find(link.directory);
+        if (detached && !detached.attached) this.catalog.releaseDetachedPath(detached.bindingId);
+      }
+      // Persist the new location before publishing the new title. On failure
+      // the previous document remains intact and the folder is moved back.
+      if (link !== original) this.catalog.put(link);
+      entry.link = link;
+      await writeDocument(official(link), next, stamp, link);
+    } catch (error) {
+      if (moved) {
+        try { await moveFolder(link, original.directory); }
+        catch {
+          entry.link = link;
+          entry.revision = ++this.sequence;
+          await this.sync(entry);
+          this.notify(this.record(entry));
+          throw new FileProblem("目录已改名，但无法写入简历或还原目录。请检查当前路径后重试。");
+        }
+      }
+      entry.link = original;
+      if (link !== original) this.catalog.put(original);
+      throw error;
+    } finally {
+      if (moving) this.listen(entry);
+    }
     this.observe(entry, next, source);
     return this.record(entry);
   }
 
-  save(id: string, base: unknown, edited: unknown) {
-    return this.serial(id, async () => {
+  save(id: string, base: unknown, edited: unknown, name?: NameChoice) {
+    const before = checkedDocument(base);
+    const after = checkedDocument(edited);
+    const save = () => this.serial(id, async () => {
       const entry = this.entry(id);
       await this.resync(entry);
       const latest = this.ensureValid(entry);
-      const next = mergeEdit(checkedDocument(base), checkedDocument(edited), latest);
-      if (sameDocument(latest, next)) return this.record(entry);
-      return this.commit(entry, next, "manual", entry.stamp!);
+      const next = mergeEdit(before, after, latest);
+      return this.commit(entry, next, "manual", entry.stamp!, name);
     });
+    return before.title !== after.title || name?.title !== undefined ? this.serial("registration", save) : save();
   }
 
-  restore(id: string, version: number) {
-    return this.serial(id, async () => {
+  restore(id: string, version: number, name?: NameChoice) {
+    return this.serial("registration", () => this.serial(id, async () => {
       const entry = this.entry(id);
       const selected = this.version(id, version);
       await verifyFolder(entry.link);
       const stamp = await fileStamp(official(entry.link));
       await this.resync(entry);
       if (entry.status !== "damaged") this.ensureValid(entry);
-      return this.commit(entry, selected, "restored", stamp);
-    });
+      return this.commit(entry, selected, "restored", stamp, name);
+    }));
   }
+
+  path(id: string) { return this.entry(id).link.directory; }
 
   async directory(id: string) {
     const folder = this.entry(id).link;

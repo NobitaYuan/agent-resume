@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { normalizeDocument, type NativeDocument } from "./document.cjs";
+import { safeName } from "./folder-name.cjs";
 import type { Binding } from "../bridge.cjs";
 
 export class FileProblem extends Error {
@@ -45,24 +46,36 @@ export async function verifyFolder(folder: Folder) {
   }
 }
 
-export function safeName(title: string) {
-  const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 80).replace(/[. ]+$/, "");
-  return !name || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ? "简历" : name;
+export function containsPath(parent: string, path: string) {
+  const rest = relative(parent, path);
+  return !isAbsolute(rest) && rest !== ".." && !rest.startsWith(".." + sep);
 }
 
-export async function newFolder(root: string, title: string, reserved: (path: string) => boolean) {
-  await mkdir(root, { recursive: true });
-  const name = safeName(title);
-  for (let suffix = 1; ; suffix++) {
-    const path = join(root, suffix === 1 ? name : name + " (" + suffix + ")");
-    if (reserved(path)) continue;
-    try {
-      await mkdir(path);
-      return identify(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
+export async function pathExists(path: string) {
+  try { await lstat(path); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
+}
+
+export async function newFolder(parent: Folder, title: string) {
+  await verifyFolder(parent);
+  const path = join(parent.directory, safeName(title));
+  await mkdir(path);
+  const folder = await identify(path);
+  await verifyFolder(parent);
+  if (relative(path, folder.directory)) throw new FileProblem("新建文件夹的位置已变化，请重新选择保存位置。");
+  return folder;
+}
+
+export async function moveFolder(folder: Folder, destination: string) {
+  await verifyFolder(folder);
+  if (relative(dirname(folder.directory), dirname(destination))) throw new FileProblem("只能在当前目录内改名。");
+  if (relative(folder.directory, destination) && await pathExists(destination)) {
+    throw new FileProblem("目标文件夹已存在，请使用其他名称。");
+  }
+  await rename(folder.directory, destination);
 }
 
 export function parseDocument(text: string) {
@@ -128,8 +141,7 @@ export async function writeDocument(path: string, doc: NativeDocument, previous:
 }
 
 export async function copyMaterials(source: Folder, destination: Folder) {
-  const inside = relative(source.directory, destination.directory);
-  if (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(".." + sep)) {
+  if (containsPath(source.directory, destination.directory)) {
     throw new FileProblem("复制目标不能在原简历目录内。");
   }
   await verifyFolder(source);

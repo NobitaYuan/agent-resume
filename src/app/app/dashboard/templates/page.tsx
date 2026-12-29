@@ -9,7 +9,7 @@ import { DEFAULT_TEMPLATES } from "@/config";
 import { useResumeStore } from "@/store/useResumeStore";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import ResumeTemplateComponent from "@/components/templates";
 import { initialResumeState, initialResumeStateEn } from "@/config/initialResumeData";
@@ -211,6 +211,7 @@ const TemplatesPage = () => {
   const router = useRouter();
   const createResume = useResumeStore((state) => state.createResume);
   const location = useDesktopLocation();
+  const [pendingTemplate, setPendingTemplate] = useState<{ id: string; color: string } | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string>(PRESET_COLORS[0].value);
   const autoPlayRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -243,12 +244,19 @@ const TemplatesPage = () => {
     DEFAULT_TEMPLATES.find((template) => template.id === previewTemplate) ??
     null;
 
+  function closeCreation() {
+    if (location.busy) return;
+    setPendingTemplate(null);
+    location.reset();
+  }
+
   const handleCreateResume = (templateId: string) => {
     const template = DEFAULT_TEMPLATES.find((entry) => entry.id === templateId);
     if (!template) return;
 
     if (isDesktopApp()) {
-      location.create(templateId, selectedColor || undefined);
+      // Keep the selected color even while the gallery cycles behind the dialog.
+      setPendingTemplate({ id: templateId, color: selectedColor });
       return;
     }
     const resumeId = createResume(templateId);
@@ -312,8 +320,7 @@ const TemplatesPage = () => {
             </div>
           </div>
 
-          {isDesktopApp() && <DesktopLocation location={location} />}
-          {location.canCreate && <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
             {DEFAULT_TEMPLATES.map((template, index) => {
               const templateKey = getTemplateKey(template.id);
               return (
@@ -332,7 +339,32 @@ const TemplatesPage = () => {
                 />
               );
             })}
-          </div>}
+          </div>
+
+          {pendingTemplate && (
+            <Dialog open onOpenChange={open => { if (!open) closeCreation(); }}>
+              <DialogContent hideClose={location.busy} aria-describedby={undefined} className="max-w-lg gap-6">
+                <DialogTitle className="pr-6">
+                  {locale === "zh" ? "新建简历" : "New resume"}
+                  <span className="ml-3 text-sm font-normal text-muted-foreground">
+                    {t(`${getTemplateKey(pendingTemplate.id)}.name`)}
+                  </span>
+                </DialogTitle>
+                <DesktopLocation location={location} stacked />
+                <DialogFooter>
+                  <Button variant="outline" disabled={location.busy} onClick={closeCreation}>
+                    {locale === "zh" ? "取消" : "Cancel"}
+                  </Button>
+                  {location.canCreate && (
+                    <Button disabled={location.busy}
+                      onClick={() => location.create(pendingTemplate.id, pendingTemplate.color || undefined)}>
+                      {locale === "zh" ? "创建简历" : "Create resume"}
+                    </Button>
+                  )}
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
 
           <Dialog
             open={!!previewTemplate}

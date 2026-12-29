@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUpRight, History } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import {
   IconResumes,
   IconTemplates,
@@ -9,10 +9,6 @@ import {
 } from "@/components/shared/icons/SidebarIcons";
 import { usePathname, useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
-import { openResume, useDesktopResumes } from "@/lib/desktopResumes";
-import { useResumeStore } from "@/store/useResumeStore";
-import { useDesktopAction } from "./resumes/useDesktopAction";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   Sidebar,
   SidebarContent,
@@ -43,47 +39,6 @@ interface MenuItem {
   badge?: string;
   external?: boolean;
   items?: { title: string; href: string }[];
-}
-
-function RecentResumes({ expanded }: { expanded: boolean }) {
-  const zh = useLocale() === "zh";
-  const label = zh ? "最近打开" : "Recent resumes";
-  const { bindings } = useDesktopResumes();
-  const resumes = useResumeStore(state => state.resumes);
-  const { run, edit, busy } = useDesktopAction();
-  const recent = Object.values(bindings)
-    .filter(item => item.openedAt && resumes[item.bindingId])
-    .sort((a, b) => b.openedAt.localeCompare(a.openedAt))
-    .slice(0, 10);
-
-  return (
-    <SidebarMenuItem>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <SidebarMenuButton asChild className="h-12 gap-3 text-muted-foreground hover:bg-accent [&>svg]:size-5">
-            <button title={label} aria-label={label} disabled={busy}>
-              <History />
-              {expanded && <span className="text-sm">{label}</span>}
-            </button>
-          </SidebarMenuButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="right" align="start" className="max-h-[65vh] w-72 overflow-y-auto">
-          {recent.length === 0 && <DropdownMenuItem disabled>
-            {zh ? "暂无最近打开的简历" : "No recent resumes"}
-          </DropdownMenuItem>}
-          {recent.map(({ bindingId, directory }) => (
-            <DropdownMenuItem key={bindingId} title={directory} className="flex-col items-start gap-0 py-2"
-              onSelect={() => run(async () => edit(await openResume(bindingId)))}>
-              <span className="w-full truncate font-medium">{resumes[bindingId].title}</span>
-              <span className="w-full truncate text-left text-xs text-muted-foreground" dir="rtl">
-                <bdi dir="ltr">{directory}</bdi>
-              </span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SidebarMenuItem>
-  );
 }
 
 const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
@@ -235,7 +190,6 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
                       </TooltipProvider>
                     );
                   })}
-                  {desktop && <RecentResumes expanded={open} />}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

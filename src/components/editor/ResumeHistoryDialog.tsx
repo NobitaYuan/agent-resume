@@ -138,8 +138,7 @@ export function ResumeHistoryDialog({ id, status, unsaved, onClose }: HistoryPro
     if (!snapshot || selected === undefined || restoring) return;
     setRestoring(true);
     try {
-      await restoreVersion(id, selected);
-      onClose();
+      if (await restoreVersion(id, selected)) onClose();
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : (zh ? "恢复失败" : "Restore failed"));
     } finally {

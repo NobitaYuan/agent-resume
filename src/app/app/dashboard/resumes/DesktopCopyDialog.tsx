@@ -26,6 +26,7 @@ export function DesktopCopyDialog({ open, onOpenChange, bindingId, title }: Prop
   function copy() {
     void run(async () => {
       const id = await duplicateDesktopResume(bindingId, materials);
+      if (!id) return;
       close();
       await edit(id);
     });

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { VersionInfo, VersionSource } from "../bridge.cjs";
 import type { NativeDocument } from "./document.cjs";
+import type { Folder } from "./files.cjs";
 
 export interface Link {
   bindingId: string;
@@ -9,6 +10,7 @@ export interface Link {
   openedAt: string;
   documentId: string;
   attached: number;
+  managed: number | null;
   legacyId: string | null;
 }
 
@@ -22,10 +24,13 @@ export class Catalog {
     this.db.exec(`
       PRAGMA foreign_keys = ON;
       PRAGMA busy_timeout = 3000;
+      CREATE TABLE IF NOT EXISTS default_location (
+        id INTEGER PRIMARY KEY CHECK (id = 1), directory TEXT NOT NULL, identity TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS resumes (
         bindingId TEXT PRIMARY KEY, directory TEXT NOT NULL, pathKey TEXT UNIQUE NOT NULL,
         identity TEXT NOT NULL, openedAt TEXT NOT NULL, documentId TEXT NOT NULL,
-        attached INTEGER NOT NULL, legacyId TEXT UNIQUE
+        attached INTEGER NOT NULL, legacyId TEXT UNIQUE, managed INTEGER
       );
       CREATE TABLE IF NOT EXISTS resume_versions (
         bindingId TEXT NOT NULL REFERENCES resumes(bindingId),
@@ -34,10 +39,26 @@ export class Catalog {
         PRIMARY KEY(bindingId, version)
       );
     `);
+    if (!this.db.prepare("PRAGMA table_info(resumes)").all().some(row => row.name === "managed")) {
+      this.db.exec("ALTER TABLE resumes ADD COLUMN managed INTEGER");
+    }
   }
 
   list() {
     return this.db.prepare("SELECT * FROM resumes WHERE attached = 1 ORDER BY openedAt DESC").all() as unknown as Link[];
+  }
+
+  defaultFolder() {
+    return this.db.prepare("SELECT directory, identity FROM default_location WHERE id=1").get() as Folder | undefined;
+  }
+
+  setDefaultFolder(folder: Folder | null) {
+    if (folder) {
+      this.db.prepare("INSERT OR REPLACE INTO default_location (id, directory, identity) VALUES (1, ?, ?)")
+        .run(folder.directory, folder.identity);
+    } else {
+      this.db.prepare("DELETE FROM default_location WHERE id=1").run();
+    }
   }
 
   find(directory: string) {
@@ -53,12 +74,12 @@ export class Catalog {
   }
 
   put(link: Link) {
-    this.db.prepare(`INSERT INTO resumes (bindingId,directory,pathKey,identity,openedAt,documentId,attached,legacyId)
-      VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(bindingId) DO UPDATE SET directory=excluded.directory,
+    this.db.prepare(`INSERT INTO resumes (bindingId,directory,pathKey,identity,openedAt,documentId,attached,legacyId,managed)
+      VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(bindingId) DO UPDATE SET directory=excluded.directory,
       pathKey=excluded.pathKey, identity=excluded.identity, openedAt=excluded.openedAt,
-      documentId=excluded.documentId, attached=excluded.attached`)
+      documentId=excluded.documentId, attached=excluded.attached, managed=excluded.managed`)
       .run(link.bindingId, link.directory, key(link.directory), link.identity, link.openedAt,
-        link.documentId, link.attached, link.legacyId);
+        link.documentId, link.attached, link.legacyId, link.managed);
   }
 
   snapshot(id: string, document: NativeDocument, source: VersionSource, changed: string[]) {

@@ -6,6 +6,7 @@ import { isDesktopApp } from "@/lib/desktop";
 import { useDesktopResumes } from "@/lib/desktopResumes";
 import { Plus, Settings, AlertCircle } from "lucide-react";
 import { DesktopImportButton } from "./DesktopLocation";
+import { DefaultLocationButton } from "./DefaultLocationButton";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -350,6 +351,7 @@ export const ResumeWorkbench = () => {
                                 {t("dashboard.resumes.create")}
                             </Button>
                         </motion.div>
+                        {desktop && <DefaultLocationButton />}
                     </div>
                 </motion.div>
 

@@ -1,15 +1,31 @@
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { DirectoryChoice, ResumeFiles } from "../bridge.cjs";
-import { errorText, fileStamp, FileProblem, identify, official, parseDocument, readCurrent, safeName, type Folder } from "./files.cjs";
-import { ResumeLibrary } from "./library.cjs";
+import { containsPath, errorText, fileStamp, FileProblem, identify, official, parseDocument, readCurrent, type Folder } from "./files.cjs";
+import { safeName } from "./folder-name.cjs";
+import { NameRequired, ResumeLibrary } from "./library.cjs";
 import { isAppPage } from "./paths.cjs";
 
 export async function registerResumeFiles(getWindow: () => BrowserWindow | undefined, origin: string) {
   const library = new ResumeLibrary(join(app.getPath("userData"), "resumes.sqlite"), join(homedir(), "AgentResume"),
-    record => getWindow()?.webContents.send("resume:changed", record));
+    record => getWindow()?.webContents.send("resume:changed", record),
+    async directory => {
+      const systemFolders = ["desktop", "documents", "downloads", "pictures", "music", "videos", "temp"] as const;
+      if (containsPath(directory, homedir()) || containsPath(directory, app.getAppPath()) ||
+          containsPath(directory, app.getPath("exe")) || containsPath(app.getPath("userData"), directory) ||
+          systemFolders.some(key => {
+            // Windows may not have provisioned every known folder in a new profile.
+            let path: string;
+            try { path = app.getPath(key); }
+            catch { path = join(homedir(), key[0].toUpperCase() + key.slice(1)); }
+            return !relative(directory, path);
+          })) {
+        throw new FileProblem("不能将系统目录或应用目录移至回收站，请仅删除卡片。");
+      }
+      await shell.trashItem(directory);
+    });
   await library.start();
   app.once("will-quit", () => library.close());
 
@@ -20,25 +36,31 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
     if (!folder) throw new FileProblem("目录选择已失效，请重新选择。");
     return folder;
   };
-  async function chooseFolder() {
+  async function chooseFolder(title: string) {
     const result = await dialog.showOpenDialog(getWindow()!, {
-      title: "选择简历文件夹", properties: ["openDirectory", "createDirectory"],
+      title, properties: ["openDirectory", "createDirectory"],
     });
     return result.canceled || !result.filePaths[0] ? null : identify(result.filePaths[0]);
   }
 
   const methods: ResumeFiles = {
     list: async () => library.list(),
-    async choose(): Promise<DirectoryChoice | null> {
-      const folder = await chooseFolder();
+    defaultLocation: async () => library.defaultLocation(),
+    setDefaultLocation: token => library.setDefaultLocation(token === null ? null : choice(token)),
+    async choose(purpose): Promise<DirectoryChoice | null> {
+      const title = purpose === "default" ? "选择默认保存位置" :
+        purpose === "import" ? "选择导入位置" : "选择保存位置或已有简历文件夹";
+      const folder = await chooseFolder(title);
       if (!folder) return null;
       const token = randomUUID();
       if (choices.size >= 32) choices.delete(choices.keys().next().value!);
       choices.set(token, folder);
       const base = { directory: folder.directory, token };
+      // Only the new-resume dialog also offers to open an existing document.
+      if (purpose !== "create") return { ...base, state: "parent" };
       try {
         if (!await fileStamp(official(folder)) && !library.isRegistered(folder.directory)) {
-          return { ...base, state: "empty" };
+          return { ...base, state: "parent" };
         }
         const { document } = await readCurrent(folder);
         return { ...base, state: "existing", title: document.title };
@@ -48,23 +70,26 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
     },
     open: token => library.open(choice(token)),
     refresh: id => library.refresh(id),
-    create: (data, token) => library.create(data, "created", token === undefined ? undefined : choice(token)),
-    importJson: (text, token) => library.create(parseDocument(text), "imported", token === undefined ? undefined : choice(token)),
-    migrate: (legacyId, data) => library.migrate(legacyId, data),
+    create: (data, token, name) => library.create(data, "created", token === undefined ? undefined : choice(token), name),
+    importJson: (text, token, name) => library.create(parseDocument(text), "imported", token === undefined ? undefined : choice(token), name),
+    migrate: (legacyId, data, name) => library.migrate(legacyId, data, name),
     pendingLegacy: async ids => library.pendingLegacy(ids),
-    copy: (id, materials) => library.copy(id, materials === true),
-    save: (id, base, edited) => library.save(id, base, edited),
+    copy: (id, materials, name) => library.copy(id, materials === true, name),
+    save: (id, base, edited, name) => library.save(id, base, edited, name),
     async reveal(id) {
       if (await shell.openPath(await library.directory(id))) throw new FileProblem("无法显示所在文件夹。");
     },
-    remove: id => library.remove(id),
+    async copyPath(id) {
+      clipboard.writeText(library.path(id));
+    },
+    remove: (id, trashDirectory) => library.remove(id, trashDirectory),
     async relocate(id) {
-      const folder = await chooseFolder();
+      const folder = await chooseFolder("选择已有简历文件夹");
       return folder ? library.relocate(id, folder) : null;
     },
     versions: async id => library.versions(id),
     version: async (id, version) => library.version(id, version),
-    restore: (id, version) => library.restore(id, version),
+    restore: (id, version, name) => library.restore(id, version, name),
     async exportJson(id) {
       const current = await library.refresh(id);
       if (current.status !== "ok") throw new FileProblem(current.error ?? "请先修复简历。");
@@ -79,7 +104,7 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
     },
   };
 
-  async function request(event: IpcMainInvokeEvent | IpcMainEvent, method: keyof ResumeFiles, args: unknown[]) {
+  async function request(event: IpcMainInvokeEvent | IpcMainEvent, method: keyof ResumeFiles, args: unknown[], unloading = false) {
     try {
       const win = getWindow();
       if (!win || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame ||
@@ -88,6 +113,9 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
       const value = await Reflect.apply(methods[method], methods, args);
       return { ok: true, value };
     } catch (error) {
+      if (error instanceof NameRequired && !unloading) {
+        return { ok: true, value: error.prompt };
+      }
       return { ok: false, error: errorText(error) };
     }
   }
@@ -96,6 +124,6 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
   // A renderer about to unload cannot wait on a promise. Only this last save
   // uses a synchronous reply; all normal edits go through the async queue.
   ipcMain.on("resume:before-unload", (event, ...args) => {
-    void request(event, "save", args).then(result => { event.returnValue = result; });
+    void request(event, "save", args, true).then(result => { event.returnValue = result; });
   });
 }

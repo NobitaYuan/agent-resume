@@ -32,13 +32,30 @@ async function checkDashboard(page) {
   await page.waitForURL(dashboard);
 }
 
-async function createAndEdit(page) {
+async function checkManagedRename(page, dir, previous, current) {
+  // A directory move and its JSON update need not be visible at the same instant.
+  await page.locator("header [role=status]").filter({ hasText: "已保存" }).waitFor();
+  const path = join(dir, "AgentResume", current, "resume.json");
+  const currentId = new URL(page.url()).pathname.split("/").at(-1);
+  const registered = await page.evaluate(async id => {
+    const records = await window.agentResume.resumes.list();
+    return records.find(record => record.bindingId === id)?.directory;
+  }, currentId);
+  assert.equal(registered, dirname(path));
+  assert.equal(JSON.parse(await readFile(path, "utf8")).title, current);
+  await assert.rejects(readFile(join(dir, "AgentResume", previous, "resume.json")), { code: "ENOENT" });
+  return path;
+}
+
+async function createAndEdit(page, dir) {
   await page.getByRole("button", { name: "新建简历", exact: true }).click();
   await page.getByRole("dialog").getByText("空白简历", { exact: true }).click();
   await page.waitForURL(workbench);
   const titleInput = page.getByPlaceholder("简历名称", { exact: true });
+  assert.equal(await titleInput.inputValue(), "未命名简历");
   await titleInput.fill(title);
   await titleInput.blur();
+  await checkManagedRename(page, dir, "未命名简历", title);
   const field = page.getByPlaceholder("请输入姓名", { exact: true });
   const preview = page.locator("#resume-preview");
   assert.equal(await field.inputValue(), "");
@@ -67,6 +84,7 @@ async function checkTemplate(app, page, dir) {
   assert.equal(page.url(), dashboard);
   await page.getByRole("button", { name: "新建简历", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("简历名称", { exact: true }).fill("两栏模板测试");
   await dialog.getByText("两栏布局", { exact: true }).click();
   await dialog.getByRole("button", { name: "就用这个模板开始" }).click();
   await page.waitForURL(workbench);
@@ -117,6 +135,7 @@ async function importFixture(page, fixture) {
 async function checkAutoFit(app, page, dir) {
   const fixture = JSON.parse(await readFile(new URL("./fixtures/one-page-lists.json", import.meta.url)));
   for (const enabled of [false, true]) {
+    fixture.title = enabled ? "列表自动缩放" : "列表原始排版";
     fixture.globalSettings.autoOnePage = enabled;
     const preview = await importFixture(page, fixture);
     await preview.getByText(fixture.projects.at(-1).name, { exact: true }).waitFor();
@@ -299,7 +318,7 @@ test("desktop launch, language, manual edits, offline export and restart", { tim
   await runDesktop(profile, async (app, page) => {
     await checkDashboard(page);
     await checkTemplate(app, page, dir);
-    await createAndEdit(page);
+    await createAndEdit(page, dir);
     await checkPrintDialog(app, page);
     const single = await verifyPdf(app, page, join(dir, "中文简历.pdf"), { markers: [name] });
     await checkAutoFit(app, page, dir);
@@ -331,7 +350,8 @@ test("P1 migration, failed write retry, and closing with a pending edit", { time
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const old = { id: "demo", title: "旧版迁移测试", basic: { name: "原姓名" } };
-  const path = join(dir, "AgentResume", old.title, "resume.json");
+  const renamed = "迁移后改名";
+  let path = join(dir, "AgentResume", old.title, "resume.json");
   const read = async () => JSON.parse(await readFile(path, "utf8"));
   await runDesktop(profile, async (_app, page) => {
     await page.evaluate(data => {
@@ -374,11 +394,15 @@ test("P1 migration, failed write retry, and closing with a pending edit", { time
     assert.equal((await read()).basic.name, "失败时保留");
     assert.equal((await read()).title, "外部保留");
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("magic-resume-doc:demo"))), old);
+    const titleInput = page.getByPlaceholder("简历名称", { exact: true });
+    await titleInput.fill(renamed);
+    await titleInput.press("Enter");
+    path = await checkManagedRename(page, dir, old.title, renamed);
     await field.fill("退出前输入");
   });
   assert.equal((await read()).basic.name, "退出前输入");
   await runDesktop(profile, async (_app, page) => {
-    await page.getByText("外部保留", { exact: true }).waitFor();
+    await page.getByText(renamed, { exact: true }).waitFor();
     assert.equal(await page.locator("[data-resume-id]").count(), 1);
     assert.equal(await page.getByRole("button", { name: "迁移简历" }).count(), 0);
   });

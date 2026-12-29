@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Binding as DirectoryBinding, DirectoryChoice, FileRecord, VersionInfo } from "../../desktop/bridge.cjs";
+import type { Binding as DirectoryBinding, DefaultLocation, DirectoryChoice, FileRecord, VersionInfo } from "../../desktop/bridge.cjs";
 import type { ResumeData } from "@/types/resume";
 import { useResumeStore } from "@/store/useResumeStore";
 import { clearHistoryGroup } from "@/store/resumeHistory";
@@ -7,13 +7,15 @@ import { RESUME_DOC_PREFIX, RESUME_INDEX_KEY, RESUME_STORAGE_KEY } from "@/store
 import { getPreferredLocale } from "@/i18n/runtime";
 import { blankResumeState, blankResumeStateEn } from "@/config/initialResumeData";
 import { DEFAULT_TEMPLATES } from "@/config";
-import { generateUUID } from "@/utils/uuid";
+import { useNameQuestions, withNameChoice } from "./desktopNaming";
 import { isDesktopApp } from "./desktop";
 
 export type { DirectoryChoice, VersionInfo };
+export { safeName as resumeFolderName } from "../../desktop/main/folder-name.cjs";
 export type Binding = DirectoryBinding & { revision: number };
 export type SaveState = { state: "saving" | "saved" | "failed"; error?: string };
 type LibraryState = {
+  defaultLocation?: DefaultLocation;
   bindings: Record<string, Binding>;
   saves: Record<string, SaveState>;
   ready: boolean;
@@ -122,8 +124,12 @@ export async function flushDesktopResume(id: string): Promise<void> {
   }
   const sent = edit.edited;
   status(id, { state: "saving" });
-  edit.running = files().save(id, edit.base, sent).then(record => {
+  edit.running = withNameChoice(name => files().save(id, edit.base, sent, name)).then(async result => {
     if (edits.get(id) !== edit) return;
+    // Cancelling a rename must not discard other fields in this autosave.
+    const record = result ?? await files().save(id, edit.base, { ...sent, title: edit.base.title });
+    if ("kind" in record) throw new Error("请重新确认名称。");
+    if (!result || (record.document as ResumeData).title !== sent.title) edit.resetHistory = true;
     // New keystrokes may arrive while waiting on disk. Only the difference
     // from the submitted value belongs to the next write.
     if (sent === edit.edited) edits.delete(id);
@@ -142,6 +148,11 @@ export async function flushDesktopEdits() {
 }
 
 function beforeUnload(event: BeforeUnloadEvent) {
+  if (useNameQuestions.getState().pending.length) {
+    event.preventDefault();
+    event.returnValue = true;
+    return;
+  }
   for (const [id, edit] of Array.from(edits)) {
     try {
       clearTimeout(edit.timer);
@@ -176,11 +187,12 @@ export async function migrateDesktopResumes() {
   for (const id of ids) {
     try {
       if (!legacy[id]) throw new Error("旧版简历数据缺失或损坏，原数据已保留。");
-      const record = await files().migrate(id, legacy[id]);
+      const record = await withNameChoice(name => files().migrate(id, legacy[id], name));
+      if (record === undefined) break;
       if (record) accept(record);
     } catch (error) { failures.push(message(error)); }
   }
-  update({ legacyCount: failures.length });
+  update({ legacyCount: (await files().pendingLegacy(ids)).length });
   if (failures.length) throw new Error(failures[0]);
 }
 
@@ -198,8 +210,9 @@ async function initialize() {
     void flushDesktopEdits().catch(() => {});
   });
   try {
-    for (const record of await files().list()) accept(record);
-    update({ ready: true });
+    const [records, defaultLocation] = await Promise.all([files().list(), files().defaultLocation()]);
+    for (const record of records) accept(record);
+    update({ ready: true, defaultLocation });
     const ids = await files().pendingLegacy(Object.keys(legacyDocuments()));
     update({ legacyCount: ids.length });
   } catch (error) { update({ error: message(error), ready: true }); }
@@ -210,10 +223,15 @@ export function startDesktopResumes() {
   return startup ??= initialize();
 }
 
-export const chooseDirectory = () => files().choose();
+export const chooseDirectory = (purpose: "create" | "import" | "default") => files().choose(purpose);
+export async function saveDefaultLocation(choice: DirectoryChoice | null) {
+  const defaultLocation = await files().setDefaultLocation(choice?.token ?? null);
+  update({ defaultLocation });
+}
 export const openExisting = async (choice: DirectoryChoice) => accept(await files().open(choice.token), true);
 export const openResume = async (id: string) => accept(await files().refresh(id));
 export const revealDirectory = (id: string) => files().reveal(id);
+export const copyDirectoryPath = (id: string) => files().copyPath(id);
 export const listVersions = (id: string) => files().versions(id);
 export const getVersion = async (id: string, version: number) => await files().version(id, version) as ResumeData;
 
@@ -222,7 +240,7 @@ export async function createDesktopResume(templateId: string | null, choice?: Di
   const blank = english ? blankResumeStateEn : blankResumeState;
   const template = DEFAULT_TEMPLATES.find(item => item.id === templateId);
   const data = {
-    ...blank, title: title || (english ? "New Resume " : "新建简历 ") + generateUUID().slice(0, 6),
+    ...blank, title: title || (english ? "Untitled resume" : "未命名简历"),
     templateId: template?.id ?? DEFAULT_TEMPLATES[0].id,
     basic: template ? { ...blank.basic, layout: template.basic.layout } : blank.basic,
     globalSettings: template ? {
@@ -231,16 +249,20 @@ export async function createDesktopResume(templateId: string | null, choice?: Di
       pagePadding: template.spacing.contentPadding,
     } : blank.globalSettings,
   };
-  return accept(await files().create(data, choice?.token));
+  const record = await withNameChoice(name => files().create(data, choice?.token, name));
+  return record && accept(record);
 }
 
 export async function importDesktopResume(file: File, choice?: DirectoryChoice) {
-  return accept(await files().importJson(await file.text(), choice?.token));
+  const text = await file.text();
+  const record = await withNameChoice(name => files().importJson(text, choice?.token, name));
+  return record && accept(record);
 }
 
 export async function duplicateDesktopResume(id: string, materials: boolean) {
   await flushDesktopResume(id);
-  return accept(await files().copy(id, materials));
+  const record = await withNameChoice(name => files().copy(id, materials, name));
+  return record && accept(record);
 }
 
 export async function exportDesktopJson(id: string) {
@@ -251,12 +273,15 @@ export async function exportDesktopJson(id: string) {
 export async function renameDesktopResume(id: string, title: string) {
   await flushDesktopResume(id);
   const base = store().resumes[id];
-  accept(await files().save(id, base, { ...base, title }), true);
+  const record = await withNameChoice(name => files().save(id, base, { ...base, title }, name));
+  if (!record) return false;
+  accept(record, true);
+  return true;
 }
 
-export async function removeDesktopResume(id: string) {
+export async function removeDesktopResume(id: string, trashDirectory?: string) {
   await flushDesktopResume(id);
-  await files().remove(id);
+  await files().remove(id, trashDirectory);
   const { [id]: binding, ...bindings } = state().bindings;
   const { [id]: save, ...saves } = state().saves;
   update({ bindings, saves });
@@ -285,21 +310,24 @@ export async function retryDesktopResume(id: string) {
   if (binding.status !== "ok") throw new Error(binding.error);
 }
 
-async function replaceLocal(id: string, read: () => Promise<FileRecord>) {
+async function replaceLocal(id: string, read: () => Promise<FileRecord | null | undefined>) {
   const edit = edits.get(id);
   if (edit) {
     clearTimeout(edit.timer);
     await edit.running?.catch(() => {});
   }
-  let record: FileRecord;
+  let record: FileRecord | null | undefined;
   try { record = await read(); }
   catch (error) {
     if (edit && edits.get(id) === edit) status(id, { state: "failed", error: message(error) });
     throw error;
   }
+  if (!record) return false;
   if (edits.get(id) === edit) edits.delete(id);
   accept(record, true);
+  return true;
 }
 
-export const discardDesktopChanges = (id: string) => replaceLocal(id, () => files().refresh(id));
-export const restoreVersion = (id: string, version: number) => replaceLocal(id, () => files().restore(id, version));
+export const discardDesktopChanges = async (id: string) => { await replaceLocal(id, () => files().refresh(id)); };
+export const restoreVersion = (id: string, version: number) =>
+  replaceLocal(id, () => withNameChoice(name => files().restore(id, version, name)));

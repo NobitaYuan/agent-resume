@@ -41,6 +41,17 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
   const resumeId = useResumeStore((state) => state.activeResumeId);
   const resumeTitle = useResumeStore((state) => state.activeResume?.title);
   const updateResumeTitle = useResumeStore((state) => state.updateResumeTitle);
+  const [titleDraft, setTitleDraft] = useState<string>();
+  const titleInput = React.useRef<HTMLInputElement>(null);
+  const cancelTitle = React.useRef(false);
+  useEffect(() => {
+    if (!desktop) return;
+    setTitleDraft(undefined);
+    // Commit a focused field before the desktop's final synchronous save.
+    const finishTitle = () => titleInput.current?.blur();
+    window.addEventListener("beforeunload", finishTitle, true);
+    return () => window.removeEventListener("beforeunload", finishTitle, true);
+  }, [desktop, resumeId]);
   const undo = useResumeStore((state) => state.undo);
   const redo = useResumeStore((state) => state.redo);
   const hasUndo = useResumeStore((state) =>
@@ -157,16 +168,27 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
 
           <div className="relative hidden md:flex items-center group">
             <Input
+              ref={titleInput}
               key={resumeId || "resume-title"}
               {...(desktop ? {
-                value: resumeTitle ?? "",
-                onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateResumeTitle(event.target.value),
+                value: titleDraft ?? resumeTitle ?? "",
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTitleDraft(event.target.value),
+                onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                  if (event.nativeEvent.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+                  event.preventDefault();
+                  cancelTitle.current = event.key === "Escape";
+                  event.currentTarget.blur();
+                },
               } : { defaultValue: resumeTitle || "" })}
               onBlur={(e) => {
-                if (!desktop) updateResumeTitle(e.target.value || "未命名简历");
-                else if (!e.target.value.trim() && resumeId === useResumeStore.getState().activeResumeId) {
-                  updateResumeTitle(locale === "en" ? "Untitled resume" : "未命名简历");
+                if (!desktop) return updateResumeTitle(e.target.value || "未命名简历");
+                const title = e.target.value.trim() || (locale === "en" ? "Untitled resume" : "未命名简历");
+                if (!cancelTitle.current && titleDraft !== undefined && title !== resumeTitle &&
+                    resumeId === useResumeStore.getState().activeResumeId) {
+                  updateResumeTitle(title);
                 }
+                cancelTitle.current = false;
+                setTitleDraft(undefined);
               }}
               className="w-56 text-sm h-8 bg-muted/30 border-transparent hover:bg-muted/60 focus:bg-background transition-colors px-2.5 py-1 pr-8 shadow-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:border-border rounded-md font-medium text-foreground/90 hover:text-foreground"
               placeholder={desktop && locale === "en" ? "Resume title" : "简历名称"}

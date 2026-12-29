@@ -18,6 +18,7 @@ import enMessages from "@/i18n/locales/en.json";
 import { Providers } from "@/app/providers";
 import { getLocaleFromPathname, getPreferredLocale, savePreferredLocale } from "@/i18n/runtime";
 import { isDesktopApp } from "@/lib/desktop";
+import { DesktopNameDialog } from "@/components/shared/DesktopNameDialog";
 import { LOCALE_CHANGE_EVENT } from "@/hooks/useLocaleSwitch";
 import type { Locale } from "@/i18n/config";
 import { ReactGrab } from "@/components/dev/ReactGrab";
@@ -121,6 +122,7 @@ function RootComponent() {
           <Providers forcedTheme={forceLight ? "light" : undefined}>
             <ReactGrab />
             <Outlet />
+            {isDesktopApp() && <DesktopNameDialog />}
           </Providers>
         </NextIntlClientProvider>
         <Scripts />

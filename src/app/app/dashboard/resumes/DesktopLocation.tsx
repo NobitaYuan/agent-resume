@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useLocale, useTranslations } from "@/i18n/compat/client";
 import {
   chooseDirectory, createDesktopResume, importDesktopResume, openExisting, openResume,
-  useDesktopResumes, type DirectoryChoice,
+  resumeFolderName, useDesktopResumes, type DirectoryChoice,
 } from "@/lib/desktopResumes";
 import { useDesktopAction } from "./useDesktopAction";
 
@@ -17,7 +17,7 @@ export function useDesktopLocation() {
   const [choice, setChoice] = useState<DirectoryChoice>();
   const [title, setTitle] = useState("");
   const action = useDesktopAction();
-  const canCreate = !choice || choice.state === "empty";
+  const canCreate = !choice || choice.state === "parent";
 
   const reset = () => {
     setChoice(undefined);
@@ -28,7 +28,7 @@ export function useDesktopLocation() {
     if (!canCreate) return;
     void action.run(async () => {
       const id = await createDesktopResume(templateId, choice, title.trim() || undefined, color);
-      await action.edit(id);
+      if (id) await action.edit(id);
     });
   }
 
@@ -38,27 +38,31 @@ export function useDesktopLocation() {
 type LocationProps = {
   location: ReturnType<typeof useDesktopLocation>;
   importing?: boolean;
+  stacked?: boolean;
 };
 
-export function DesktopLocation({ location, importing = false }: LocationProps) {
+export function DesktopLocation({ location, importing = false, stacked = false }: LocationProps) {
   const zh = useLocale() === "zh";
   const { choice, setChoice, title, setTitle, canCreate, run, edit, busy } = location;
-  const { bindings } = useDesktopResumes();
+  const { bindings, defaultLocation } = useDesktopResumes();
   const known = choice && Object.values(bindings).find(binding => binding.directory === choice.directory);
-  const folder = choice?.directory ?? (zh ? "~/AgentResume/<简历名称>/" : "~/AgentResume/<resume name>/");
+  const folder = choice?.directory ?? defaultLocation?.directory ?? "";
+  const placeholder = zh ? "未命名简历" : "Untitled resume";
+  const separator = folder.includes("\\") ? "\\" : "/";
+  const destination = [folder.replace(/[\\/]$/, ""), resumeFolderName(title.trim() || placeholder), "resume.json"].join(separator);
   const choose = () => run(async () => {
-    const selected = await chooseDirectory();
+    const selected = await chooseDirectory(importing ? "import" : "create");
     if (selected) setChoice(selected);
   });
 
   return (
     <div className="min-w-0 space-y-3">
-      <div className="flex min-w-0 flex-wrap items-end gap-3">
+      <div className={stacked ? "grid min-w-0 gap-4" : "flex min-w-0 flex-wrap items-end gap-3"}>
         {!importing && canCreate && (
           <label className="flex min-w-44 flex-1 flex-col gap-1.5 text-sm font-medium">
             {zh ? "简历名称" : "Resume name"}
             <Input value={title} disabled={busy} onChange={event => setTitle(event.target.value)}
-              placeholder={zh ? "留空自动命名" : "Optional"} />
+              placeholder={placeholder} />
           </label>
         )}
         <div className="min-w-0 flex-[2_1_16rem] space-y-1.5">
@@ -67,8 +71,8 @@ export function DesktopLocation({ location, importing = false }: LocationProps) 
             <Button variant="outline" disabled={busy} onClick={choose} title={folder}
               aria-label={zh ? "选择文件夹" : "Choose folder"} className="min-w-0 flex-1 justify-start px-3">
               <FolderOpen />
-              <span className="truncate text-left text-muted-foreground" dir={choice ? "rtl" : "ltr"}>
-                <bdi dir="ltr">{choice ? folder : (zh ? "默认目录 " : "Default ") + folder}</bdi>
+              <span className="truncate text-left text-muted-foreground" dir="rtl">
+                <bdi dir="ltr">{folder}</bdi>
               </span>
               <ChevronDown className="ml-auto" />
             </Button>
@@ -80,42 +84,48 @@ export function DesktopLocation({ location, importing = false }: LocationProps) 
           </div>
         </div>
       </div>
+      {folder && canCreate && !importing && (
+        <p className="flex min-w-0 gap-2 text-xs text-muted-foreground">
+          <span className="shrink-0">{zh ? "将保存到" : "Will save to"}</span>
+          <span className="select-text truncate" dir="rtl" title={destination}><bdi dir="ltr">{destination}</bdi></span>
+        </p>
+      )}
       {choice && !canCreate && (
-        <div className="rounded-xl border bg-muted/30 p-4 text-sm">
+        <div className="space-y-3 rounded-xl border bg-muted/30 p-4 text-sm">
           {choice.state === "damaged" ? (
             <div role="alert" className="space-y-2">
               <p className="font-medium text-destructive">
                 {zh ? "无法读取 resume.json，原文件已保留。" : "Cannot read resume.json. The original file is intact."}
               </p>
               <p className="break-words text-muted-foreground">{choice.error}</p>
-              <div className="flex gap-2">
-                <Button variant="outline" disabled={busy} onClick={choose}>
-                  {zh ? "重新选择文件夹" : "Choose another folder"}
-                </Button>
-                {!importing && known && (
-                  <Button disabled={busy} onClick={() => run(async () => edit(await openResume(known.bindingId)))}>
-                    {zh ? "查看历史版本" : "View history"}
-                  </Button>
-                )}
-              </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="break-words font-semibold">{choice.title || "resume.json"}</p>
-                <p className="mt-1 text-muted-foreground">
-                  {importing
-                    ? (zh ? "此目录已有 resume.json，请选择其他目录或恢复默认位置。" : "This folder already contains resume.json. Choose a different folder or reset to the default.")
-                    : (zh ? "此目录已有 resume.json，将沿用原文件和排版。" : "Open the existing resume.json with its current layout.")}
-                </p>
-              </div>
-              {!importing && (
-                <Button disabled={busy} onClick={() => run(async () => edit(await openExisting(choice)))}>
-                  {zh ? "打开已有简历" : "Open existing resume"}
-                </Button>
-              )}
+            <div>
+              <p className="break-all font-semibold">{choice.title || "resume.json"}</p>
+              <p className="mt-1 text-muted-foreground">
+                {zh ? "此位置已有 resume.json。可以打开原件，也可以在子文件夹中另建简历。" :
+                  "This location contains resume.json. Open it or create a new resume in a subfolder."}
+              </p>
             </div>
           )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setChoice({ ...choice, state: "parent" })}>
+              {zh ? "在此新建子文件夹" : "Create in a new subfolder"}
+            </Button>
+            {choice.state === "existing" ? (
+              <Button disabled={busy} onClick={() => run(async () => edit(await openExisting(choice)))}>
+                {zh ? "打开已有简历" : "Open existing resume"}
+              </Button>
+            ) : known ? (
+              <Button disabled={busy} onClick={() => run(async () => edit(await openResume(known.bindingId)))}>
+                {zh ? "查看历史版本" : "View history"}
+              </Button>
+            ) : (
+              <Button disabled={busy} onClick={choose}>
+                {zh ? "重新选择文件夹" : "Choose another folder"}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -139,6 +149,7 @@ export function DesktopImportButton() {
     if (!location.canCreate) return;
     void location.run(async () => {
       const id = await importDesktopResume(file, location.choice);
+      if (!id) return;
       close();
       toast.success(t("dashboard.resumes.importSuccess"));
       await location.edit(id);
@@ -167,8 +178,8 @@ export function DesktopImportButton() {
           <DialogHeader>
             <DialogTitle>{customize}</DialogTitle>
             <DialogDescription>
-              {zh ? "将原文件导入为一份独立简历。所选位置仅用于本次导入。" :
-                "Import an independent copy. This location applies only to this import."}
+              {zh ? "将在所选位置下新建以简历名称命名的文件夹，保存独立副本。原文件保持不变。" :
+                "Save a copy in a new subfolder named after the resume. The original file stays unchanged."}
             </DialogDescription>
           </DialogHeader>
           <DesktopLocation location={location} importing />

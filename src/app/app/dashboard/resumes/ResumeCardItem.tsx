@@ -178,11 +178,6 @@ export const ResumeCardItem = React.memo(({
                             <span className="text-[15px] font-semibold truncate text-gray-900 dark:text-foreground drop-shadow-sm w-[90%]">
                                 {resume.title || t("dashboard.resumes.untitled")}
                             </span>
-                            {binding && (
-                                <span title={binding.directory} className="mt-0.5 truncate text-left text-xs text-muted-foreground" dir="rtl">
-                                    <bdi dir="ltr">{binding.directory}</bdi>
-                                </span>
-                            )}
                             <span className="text-[11px] text-gray-600 dark:text-foreground/85 mt-0.5 font-medium"
                                 title={useOpenedAt ? (zh ? "最近打开" : "Last opened") : undefined}>
                                 {t(`dashboard.templates.${templateNameKey}.name`)} · {Number.isFinite(displayTime) ? new Intl.DateTimeFormat(locale, {
