@@ -1,5 +1,68 @@
 # Tests
 
+## Desktop and Agent sessions
+
+Run `pnpm desktop:build` and then `pnpm test:desktop` for offline coverage.
+Set `AGENTRESUME_TEST_EXE` to the unpacked executable to exercise a particular
+build. The suite uses temporary resume folders, simulated Codex App Server
+and ACP peers, and the real MCP transport. The panel receives synthetic IPC
+events. No signed-in account is required.
+
+The [Codex session tests](desktop-codex.test.mjs) cover native thread recovery
+with existing ACP-era IDs, concurrent chats, approvals, cancellation and late
+writes. The [event tests](desktop-codex-events.test.mjs) check streamed output,
+tool status and permission requests. The [settings tests](desktop-codex-settings.test.mjs)
+check model capabilities, managed restrictions and turn overrides.
+The [migration tests](desktop-agent-history.test.mjs) check legacy databases,
+transaction rollback and thread ownership. The [thread UI test](desktop-agent-threads.e2e.mjs)
+checks draft isolation, search, persisted selection, recovery and disconnect.
+The [preview toolbar test](desktop-preview-toolbar.e2e.mjs) checks the paper
+edges, scrolling, resizing, dialogs and restoring a collapsed preview.
+
+To check Codex command execution independently of chat, run
+`node tests/desktop-codex-command.mjs` after building. It starts the same
+local `codex app-server` process as the desktop app and checks for a random
+marker in a temporary file via `command/exec` in a read-only sandbox. It opens
+no thread, sends no model request and does not exercise the resume MCP.
+
+Live chat tests are opt-in. They use a separate desktop profile and your
+signed-in CLI. Codex uses App Server directly. Claude Code uses ACP. Both
+can create native sessions. In Windows PowerShell, build and select the app,
+then run the checks you need.
+
+```powershell
+pnpm desktop:pack
+$env:AGENTRESUME_TEST_EXE = (Resolve-Path 'build/release/win-unpacked/AgentResume.exe').Path
+pnpm test:desktop-agent-live --connect codex
+pnpm test:desktop-agent-live --settings codex
+```
+
+Replace `codex` with `claude` to test Claude Code. Neither mode sends a prompt.
+`--connect` checks MCP readiness and reconnection after restarting an empty
+chat. `--settings` switches available effort and speed choices and restores
+the previous values without changing permissions. Codex sends user-selected
+overrides on the next `turn/start`, so this checks the picker and session state
+only.
+
+Each of the following tests sends one editing request using synthetic files
+and can consume model quota.
+
+```powershell
+pnpm test:desktop-agent-live --foreground codex
+pnpm test:desktop-agent-live --live codex
+```
+
+To verify a Codex migration, also set `AGENTRESUME_TEST_LEGACY_EXE` to an
+older AgentResume executable using Codex ACP. In `--live codex` the old
+build performs the edit and the current build reopens the same temporary
+profile. The test compares the local and native thread IDs across restarts.
+
+`--foreground` checks the active preview. `--live` switches to another resume
+while the first is being edited. Both check manual edits, the saved document,
+version history and reconnection without duplicate messages or writes.
+For a separate migration check using a previous build, see
+[P3 verification](../docs/research/desktop-p3.md).
+
 ## Ordered list numbering
 
 With `pnpm dev` running, use `pnpm test:list-numbering` (or set

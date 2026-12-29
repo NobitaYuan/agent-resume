@@ -106,11 +106,18 @@ async function checkPrintDialog(app, page) {
     const canceled = await window.agentResume.exportPdf(payload);
     const invalid = await window.agentResume.exportPdf({ ...payload, margin: -1 })
       .then(() => "accepted", () => "rejected");
-    return { canceled, invalid, node: typeof window.require, bridge: Object.keys(window.agentResume).sort() };
+    const { agent } = window.agentResume;
+    const unbound = await agent.get("unregistered-folder").then(() => "accepted", () => "rejected");
+    return {
+      canceled, invalid, node: typeof window.require, bridge: Object.keys(window.agentResume).sort(),
+      agent: Object.keys(agent).sort(), unbound,
+    };
   });
   assert.deepEqual(result, {
     canceled: "cancelled", invalid: "rejected", node: "undefined",
-    bridge: ["exportPdf", "onResumeChange", "resumes", "saveBeforeUnload"],
+    bridge: ["agent", "exportPdf", "onResumeChange", "resumes", "saveBeforeUnload"],
+    agent: ["connect", "discover", "get", "newThread", "onChange", "respond", "selectThread", "send", "setModel", "setOption", "stop"],
+    unbound: "rejected",
   });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 }
@@ -198,7 +205,7 @@ async function readOutput(path) {
 }
 
 async function exportFromDialog(page, format, path) {
-  await page.getByRole("button", { name: "导出简历", exact: true }).click();
+  await page.locator("header").getByRole("button", { name: "导出", exact: true }).click();
   const dialog = page.getByRole("dialog");
   const button = dialog.getByRole("button", { name: format, exact: true, disabled: false });
   await button.click();
@@ -341,6 +348,39 @@ test("desktop launch, language, manual edits, offline export and restart", { tim
   });
 });
 
+async function checkHistoryMenu(page, field, read) {
+  const header = page.locator("header");
+  const history = header.getByRole("button", { name: "历史版本", exact: true });
+  const agent = header.getByRole("button", { name: /^(打开|收起) Agent 对话$/ });
+  const exportButton = header.getByRole("button", { name: "导出", exact: true });
+  const [left, middle, right] = await Promise.all([history, agent, exportButton].map(button => button.boundingBox()));
+  assert.ok(left.x + left.width <= middle.x && middle.x + middle.width <= right.x,
+    "Header actions should appear left to right as history, Agent, export");
+  assert.equal(await header.getByRole("button", { name: /^(撤销|重做)$/ }).count(), 0);
+
+  const menu = page.getByRole("menu");
+  const undo = menu.getByRole("menuitem", { name: "撤销", exact: true });
+  const redo = menu.getByRole("menuitem", { name: "重做", exact: true });
+  await history.click();
+  assert.equal(await undo.isDisabled(), true, "Undo must not reapply a stale pre-external snapshot");
+  assert.equal(await redo.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+
+  await field.fill("下一次手改");
+  for (const [item, expected] of [[undo, "失败时保留"], [redo, "下一次手改"]]) {
+    await history.click();
+    assert.equal(await item.isEnabled(), true);
+    await item.click();
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await field.inputValue(), expected);
+    await header.getByText("已保存", { exact: true }).waitFor();
+    const saved = await read();
+    assert.equal(saved.basic.name, expected);
+    assert.equal(saved.title, "外部保留");
+  }
+}
+
 test("P1 migration, failed write retry, and closing with a pending edit", { timeout: 90_000 }, async t => {
   const temp = resolve(tmpdir());
   const dir = await mkdtemp(join(temp, "agentresume-migration-"));
@@ -386,13 +426,7 @@ test("P1 migration, failed write retry, and closing with a pending edit", { time
     assert.equal((await read()).basic.name, "失败时保留");
     assert.equal((await read()).title, "外部保留");
     await page.keyboard.press("Escape");
-    const undo = header.getByRole("button", { name: "撤销", exact: true });
-    assert.equal(await undo.isDisabled(), true, "Undo must not reapply a stale pre-external snapshot");
-    await field.fill("下一次手改");
-    await undo.click();
-    await header.getByText("已保存", { exact: true }).waitFor();
-    assert.equal((await read()).basic.name, "失败时保留");
-    assert.equal((await read()).title, "外部保留");
+    await checkHistoryMenu(page, field, read);
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("magic-resume-doc:demo"))), old);
     const titleInput = page.getByPlaceholder("简历名称", { exact: true });
     await titleInput.fill(renamed);

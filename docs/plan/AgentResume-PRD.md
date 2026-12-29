@@ -239,7 +239,7 @@ AgentResume 额外展示简历提交结果。工具卡简要指出改动，例�
 <a id="tools"></a>
 ## 6. 系统提示词与默认 MCP 工具
 
-**AgentResume 通过 ACP 连接兼容的 Harness，追加简历业务指引，并随应用内置本机 MCP 服务 `agentresume`。** 该服务默认提供三个工具。提示词说明何时改简历，工具定义说明怎么提交，应用负责校验、写入、记录版本和刷新预览。文件搜索、普通文件读写、命令和技能继续使用 Harness 自带的能力。
+**AgentResume 通过原生 App Server 连接 Codex，通过 ACP 连接 Claude Code 和其他兼容的 Harness，追加简历业务指引，并随应用内置本机 MCP 服务 `agentresume`。** 该服务默认提供三个工具。提示词说明何时改简历，工具定义说明怎么提交，应用负责校验、写入、记录版本和刷新预览。文件搜索、普通文件读写、命令和技能继续使用 Harness 自带的能力。
 
 ### 6.1 随会话追加的核心提示词
 
@@ -260,7 +260,7 @@ AgentResume 额外展示简历提交结果。工具卡简要指出改动，例�
 
 ### 6.2 提示词与工具如何生效
 
-- **追加指引。** 按 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt)，仅当 Agent 声明支持 `sessionCapabilities.systemPrompt` 时，在新建和恢复会话时用 `append` 追加相同指引，保留原生提示词。缺少这一能力时，参考第 9 节的 T3 Code 实现，在首条普通消息附带说明，跳过原生斜杠命令。普通上下文不具备系统指令的优先级。
+- **追加指引。** Codex 通过原生线程参数附加业务指引，保留原有系统提示、工具及用户配置。其他兼容 Agent 按 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt)，仅当 Agent 声明支持 `sessionCapabilities.systemPrompt` 时，在新建和恢复会话时用 `append` 追加相同指引，保留原生提示词。缺少这一能力时，参考第 9 节的 T3 Code 实现，在首条普通消息附带说明，跳过原生斜杠命令。普通上下文不具备系统指令的优先级。
 - **挂载工具。** 通过会话的 `mcpServers` 合并应用自带的 [本地 stdio 服务](https://modelcontextprotocol.io/specification/latest/basic/transports#stdio)，保留用户已有 MCP。创建、恢复或切换 Harness 时，都按目标简历目录重新绑定。用户无需安装 Skill、修改全局配置或给每份简历添加说明文件。
 - **判断可用性。** 对话可用不代表写入工具可用。缺少工具时只说明实际可用的能力，仍可对话和手工编辑。无法提交时不得退回直接覆盖文件。可重连或切换 Agent。
 - **保护正式文件。** 优先利用 Codex、Claude Code 原生会话权限限制直接写入，保留用户已有配置及其他素材的原生权限。其余工具可用提示词引导。提示词无法保证拦截外部写入，仍需第 7 节的监听与恢复。
@@ -372,7 +372,7 @@ AgentResume 额外展示简历提交结果。工具卡简要指出改动，例�
 | 发现本机 Harness | Orca [安装探测](https://github.com/stablyai/orca/blob/7ac8290d5c7c78d11f7817829240b2ca96d7662b/src/main/preflight/installed-agent-detection.ts#L99-L143) · [命令解析](https://github.com/stablyai/orca/blob/7ac8290d5c7c78d11f7817829240b2ca96d7662b/src/shared/shell/command-resolution/node-cli-command-async-resolution.ts#L141-L152) · T3 Code [状态与认证](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-core/src/server/snapshotProbe.ts) |
 | 安装与登录 | T3 Code [首次设置](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx) · [安装流程](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/server/src/provider/VendorCliInstallation.ts) |
 | 模型弹窗 | T3 Code [输入框集成](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ComposerControlsBar.tsx#L155-L239) · [弹窗布局](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ProviderModelPicker.tsx#L486-L530) · [来源与收藏](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ModelPickerSidebar.tsx#L142-L274) · [搜索与列表](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ModelPickerContent.tsx#L996-L1159) · [推理、速度和权限](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ComposerModelEffort.tsx#L276-L772) |
-| 接入、启动与恢复 Harness | T3 Code [ACP 适配器](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-acp/src/server/adapter.ts) · [会话生命周期](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-acp/src/server/AcpSessionRuntime.ts#L2652-L2718) · [Windows 下 Claude 启动](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/server/src/provider/Drivers/ClaudeExecutable.ts) |
+| 接入、启动与恢复 Harness | [Codex App Server](https://developers.openai.com/codex/app-server/) · [T3 Code 原生接入](https://github.com/pingdotgg/t3code/blob/b719fe693478a8d731cdbe30a52ae69aa6414ba7/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts) · [Orca 启动策略](https://github.com/stablyai/orca/blob/d779343132b1661b5d5e8b6c8f05e38add334788/src/main/codex/structured/launch/codex-structured-launch-resolution.ts) · T3 Code [ACP 适配器](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-acp/src/server/adapter.ts) · [会话生命周期](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-acp/src/server/AcpSessionRuntime.ts#L2652-L2718) · [Windows 下 Claude 启动](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/server/src/provider/Drivers/ClaudeExecutable.ts) |
 | 绑定会话与切换 Harness | T3 Code [原生会话绑定](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/server/src/persistence/Migrations/OrchestrationV2/ProviderSessionBindings.ts#L7-L24) · Orca [切换与上下文交接](https://github.com/stablyai/orca/blob/7ac8290d5c7c78d11f7817829240b2ca96d7662b/src/main/native-chat/agent-session-wire/operations/structured-agent-session-provider-handoff.ts#L175-L316) |
 | 挂载业务工具与补充说明 | T3 Code [合并内置及用户 MCP](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-acp/src/server/adapter.ts#L1286-L1338) · [普通消息补充指引](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/packages/provider-core/src/server/orchestrationInstructions.ts#L113-L147) |
 

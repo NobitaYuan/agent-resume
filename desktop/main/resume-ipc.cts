@@ -7,8 +7,10 @@ import { containsPath, errorText, fileStamp, FileProblem, identify, official, pa
 import { safeName } from "./folder-name.cjs";
 import { NameRequired, ResumeLibrary } from "./library.cjs";
 import { isAppPage } from "./paths.cjs";
+import { registerAgents } from "./agent-ipc.cjs";
 
 export async function registerResumeFiles(getWindow: () => BrowserWindow | undefined, origin: string) {
+  let beforeDirectoryChange: ReturnType<typeof registerAgents>;
   const library = new ResumeLibrary(join(app.getPath("userData"), "resumes.sqlite"), join(homedir(), "AgentResume"),
     record => getWindow()?.webContents.send("resume:changed", record),
     async directory => {
@@ -25,8 +27,9 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
         throw new FileProblem("不能将系统目录或应用目录移至回收站，请仅删除卡片。");
       }
       await shell.trashItem(directory);
-    });
+    }, id => beforeDirectoryChange(id));
   await library.start();
+  beforeDirectoryChange = registerAgents(library, getWindow, origin);
   app.once("will-quit", () => library.close());
 
   // Only a native dialog can grant a directory. The renderer cannot supply a path.

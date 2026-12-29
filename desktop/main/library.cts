@@ -3,6 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { access, mkdir, realpath } from "node:fs/promises";
 import { constants, watch, type FSWatcher } from "node:fs";
 import type { Binding, DefaultLocation, FileRecord, NameChoice, NamePrompt, VersionSource } from "../bridge.cjs";
+import { applyAgentEdit } from "./agent-edit.cjs";
 import { Catalog, type Link } from "./catalog.cjs";
 import { changedSections, mergeEdit, sameDocument, type NativeDocument } from "./document.cjs";
 import { checkedDocument, copyMaterials, errorText, FileProblem, fileStamp, type Folder, identify,
@@ -19,6 +20,8 @@ interface Entry {
   watcher?: FSWatcher;
   timer?: NodeJS.Timeout;
 }
+
+export type AgentTarget = Folder & { bindingId: string };
 
 const now = () => new Date().toISOString();
 const titleKey = (title: string) => title.trim().normalize("NFC").toLowerCase();
@@ -40,7 +43,8 @@ export class ResumeLibrary {
   private closed = false;
 
   constructor(private database: string, private root: string, private notify: (record: FileRecord) => void,
-              private trash?: (path: string) => Promise<void>) {
+              private trash?: (path: string) => Promise<void>,
+              private beforeDirectoryChange?: (id: string) => Promise<void> | undefined) {
     this.catalog = new Catalog(database);
   }
 
@@ -350,6 +354,7 @@ export class ResumeLibrary {
   remove(id: string, trashDirectory?: string) {
     return this.serial("registration", () => this.serial(id, async () => {
       const entry = this.entry(id);
+      await this.beforeDirectoryChange?.(id);
       if (trashDirectory !== undefined) {
         const { directory } = entry.link;
         // Renderer echoes the path shown at confirmation. Only use the verified
@@ -381,6 +386,7 @@ export class ResumeLibrary {
       if (conflict && conflict.bindingId !== id) throw new FileProblem("该文件夹已有其他简历关联。");
       const { document, stamp } = await readCurrent(folder);
       if (document.id !== entry.link.documentId) throw new FileProblem("所选文件夹中的简历 ID 与原简历不一致。");
+      await this.beforeDirectoryChange?.(id);
       const link = { ...entry.link, ...folder, openedAt: now(), managed: 0 };
       this.catalog.put(link);
       this.stop(entry);
@@ -402,8 +408,8 @@ export class ResumeLibrary {
     return checkedDocument(doc);
   }
 
-  private async commit(entry: Entry, document: NativeDocument, source: "manual" | "restored",
-                       stamp: string | null, name?: NameChoice) {
+  private async commit(entry: Entry, document: NativeDocument, source: "manual" | "restored" | "agent",
+                       stamp: string | null, name?: NameChoice, signal?: AbortSignal) {
     const next = checkedDocument({ ...document, title: name?.title ?? document.title, updatedAt: now() });
     const original = entry.link;
     let link = original;
@@ -422,6 +428,7 @@ export class ResumeLibrary {
     const moving = link.directory !== original.directory;
     if (moving) {
       this.checkNested(original);
+      await this.beforeDirectoryChange?.(original.bindingId);
       this.stop(entry);
     }
     let moved = false;
@@ -436,7 +443,7 @@ export class ResumeLibrary {
       // the previous document remains intact and the folder is moved back.
       if (link !== original) this.catalog.put(link);
       entry.link = link;
-      await writeDocument(official(link), next, stamp, link);
+      await writeDocument(official(link), next, stamp, link, signal);
     } catch (error) {
       if (moved) {
         try { await moveFolder(link, original.directory); }
@@ -469,6 +476,43 @@ export class ResumeLibrary {
       return this.commit(entry, next, "manual", entry.stamp!, name);
     });
     return before.title !== after.title || name?.title !== undefined ? this.serial("registration", save) : save();
+  }
+
+  agentTarget(bindingId: string): Promise<AgentTarget> {
+    return this.serial(bindingId, async () => {
+      if (this.closed) throw new FileProblem("简历服务已关闭。");
+      const entry = this.entry(bindingId);
+      await this.resync(entry);
+      this.ensureValid(entry);
+      const { directory, identity } = entry.link;
+      return { bindingId, directory, identity };
+    });
+  }
+
+  agentCommit({ bindingId, directory, identity }: AgentTarget, input: unknown, signal: AbortSignal) {
+    return this.serial(bindingId, async () => {
+      signal.throwIfAborted();
+      if (this.closed) throw new FileProblem("简历服务已关闭。");
+      const entry = this.entry(bindingId);
+      if (entry.link.directory !== directory || entry.link.identity !== identity) {
+        throw new FileProblem("简历目录已变化，请在当前目录重新开始对话。");
+      }
+      // readCurrent rechecks the actual folder identity and the file stamp.
+      // Never apply a tool call to the version that was current at launch.
+      await this.resync(entry);
+      signal.throwIfAborted();
+      const latest = this.ensureValid(entry);
+      let next: NativeDocument;
+      try { next = applyAgentEdit(latest, input); }
+      catch (error) {
+        throw new FileProblem((error as Error).message + "。请核对最新的 resume.json 和工具参数后重试。");
+      }
+      const changed = changedSections(latest, next);
+      if (!changed.length) return { changedSections: changed, historySaved: true, changed: false };
+      const saved = await this.commit(entry, next, "agent", entry.stamp!, undefined, signal);
+      if (!this.closed) this.notify(saved);
+      return { changedSections: changed, historySaved: saved.status === "ok", changed: true };
+    });
   }
 
   restore(id: string, version: number, name?: NameChoice) {

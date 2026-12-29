@@ -20,25 +20,31 @@ function isObject(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function object(value: unknown, path: string): Fields {
+export function object(value: unknown, path: string): Fields {
   return isObject(value) ? value : invalid(path, "需要对象");
 }
 
 // IPC can contain non-JSON values. Only copy plain data, including future
 // extension fields, before normalization or merging with another version.
-function copy(value: unknown, path = "$", depth = 0): unknown {
+function copy(value: unknown, path = "$", depth = 0, strict = false): unknown {
   if (depth > 64) invalid(path, "数据嵌套过深");
   if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) return value;
-  if (Array.isArray(value)) return value.map((item, i) => copy(item, path + "[" + i + "]", depth + 1));
+  if (Array.isArray(value)) return Array.from(value, (item, i) => copy(item, path + "[" + i + "]", depth + 1, strict));
   if (!isObject(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
     invalid(path, "需要有效的 JSON 数据");
   }
   const result: Fields = {};
   for (const [key, field] of Object.entries(value)) {
     if (reserved.has(key)) invalid(path, "包含不安全的字段名");
-    if (field !== undefined) result[key] = copy(field, path + "." + key, depth + 1);
+    if (strict || field !== undefined) result[key] = copy(field, path + "." + key, depth + 1, strict);
   }
   return result;
+}
+
+// Tool calls must contain only JSON. Unlike the editor's optional IPC fields,
+// a supplied property must never silently disappear from the request.
+export function strictJsonObject(value: unknown): Fields {
+  return object(copy(value, "$", 0, true), "$");
 }
 
 function string(value: unknown, path: string, fallback = ""): string {
@@ -46,7 +52,7 @@ function string(value: unknown, path: string, fallback = ""): string {
   return typeof value === "string" ? value : invalid(path, "需要字符串");
 }
 
-function identifier(value: unknown, path: string): string {
+export function identifier(value: unknown, path: string): string {
   const id = string(value, path);
   if (!id.trim() || reserved.has(id)) invalid(path, "需要有效的非空标识");
   return id;

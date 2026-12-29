@@ -1,0 +1,46 @@
+/* The paper has the scaled sheet's dimensions. Keep controls at UI scale
+   and sticky against the preview scroller, even for a short document. */
+[data-resume-paper] {
+  container: paper / inline-size;
+}
+
+.toolbar {
+  max-width: calc(100% - 12px);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-resume-paper]:hover > .toolbar {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-resume-paper]:hover > .toolbar {
+    transition: opacity 120ms ease-out;
+  }
+}
+
+.toolbar button {
+  min-width: 0;
+  height: 32px;
+  padding-inline: 10px;
+  font-size: 13px;
+  gap: 7px;
+}
+
+.toolbar button[aria-pressed="true"]:not(:hover) {
+  background-color: hsl(var(--foreground) / 0.06);
+}
+
+@container paper (max-width: 480px) {
+  .toolbar button {
+    padding-inline: 8px;
+  }
+
+  .toolbar button span {
+    display: none;
+  }
+}

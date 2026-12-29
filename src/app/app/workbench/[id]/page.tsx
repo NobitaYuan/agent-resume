@@ -10,11 +10,13 @@ import PreviewDock from "@/components/preview/PreviewDock";
 import { MobileWorkbench } from "@/components/mobile/MobileWorkbench";
 import { PanelResizeHandle } from "react-resizable-panels";
 import {
-  ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/i18n/compat/client";
+import { isDesktopApp } from "@/lib/desktop";
+import { useResumeStore } from "@/store/useResumeStore";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -23,6 +25,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
+const AgentPanel = React.lazy(() => import("@/components/agent/AgentPanel"));
+const DOCK_AGENT_AT = 1280;
+
 const LAYOUT_CONFIG = {
   DEFAULT: [20, 32, 48],
   SIDE_COLLAPSED: [50, 50],
@@ -30,11 +35,16 @@ const LAYOUT_CONFIG = {
   PREVIEW_FOCUSED: [20, 80],
 };
 
-const DragHandle = ({ show = true }) => {
-  if (!show) return null;
-
+const DragHandle = ({ label, disabled = false }: { label?: string; disabled?: boolean }) => {
   return (
-    <PanelResizeHandle className="relative flex w-px items-center justify-center outline-none group cursor-col-resize">
+    <PanelResizeHandle
+      aria-label={label}
+      disabled={disabled}
+      className={cn(
+        "group relative w-px cursor-col-resize items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-primary",
+        disabled ? "hidden" : "flex"
+      )}
+    >
       {/* 垂直分割线 - 最底层 */}
       <div
         className={cn(
@@ -58,6 +68,56 @@ const DragHandle = ({ show = true }) => {
     </PanelResizeHandle>
   );
 };
+
+// Keep the editor/preview split independent. Resizing it or hiding a column
+// should not reset the Agent width or remount the conversation.
+function WorkbenchLayout({ children, agentId, open, onClose }: React.PropsWithChildren<{
+  agentId: string | null;
+  open: boolean;
+  onClose: () => void;
+}>) {
+  const locale = useLocale();
+  const [width, setWidth] = useState(() => typeof window === "undefined" ? 0 : window.innerWidth);
+  useEffect(() => {
+    if (!agentId) return;
+    const measure = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [agentId]);
+
+  const docked = width >= DOCK_AGENT_AT;
+  const percent = (pixels: number) => pixels * 100 / (width - 1);
+  return (
+    <div className="relative hidden min-h-0 w-full flex-1 md:block">
+      {agentId ? (
+        <ResizablePanelGroup direction="horizontal" autoSaveId="agentresume-workbench" keyboardResizeBy={2}>
+          <ResizablePanel id="workspace" order={1}>{children}</ResizablePanel>
+          <DragHandle
+            label={locale === "zh" ? "调整 Agent 对话宽度" : "Resize Agent chat"}
+            disabled={!open || !docked}
+          />
+          <ResizablePanel
+            id="agent-chat"
+            order={2}
+            defaultSize={docked ? Math.min(percent(448), Math.max(percent(352), 26)) : 26}
+            minSize={docked ? percent(320) : 0}
+            maxSize={docked ? Math.min(45, 100 - percent(800)) : 100}
+            className={cn(
+              !open && "hidden",
+              !docked && "absolute inset-y-0 right-0 z-20 w-[368px] max-w-full border-l shadow-xl"
+            )}
+          >
+            {open && (
+              <React.Suspense fallback={null}>
+                <AgentPanel key={agentId} id={agentId} onClose={onClose} />
+              </React.Suspense>
+            )}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : children}
+    </div>
+  );
+}
 
 const LayoutControls = memo(
   ({
@@ -162,6 +222,10 @@ LayoutControls.displayName = "LayoutControls";
 export const runtime = "edge";
 
 export default function Home() {
+  const resumeId = useResumeStore(state => state.activeResumeId);
+  const agentId = isDesktopApp() ? resumeId : null;
+  const [agentOpen, setAgentOpen] = useState(() => !!agentId && window.innerWidth >= DOCK_AGENT_AT);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [sidePanelCollapsed, setSidePanelCollapsed] = useState(false);
   const [editPanelCollapsed, setEditPanelCollapsed] = useState(false);
   const [previewPanelCollapsed, setPreviewPanelCollapsed] = useState(false);
@@ -190,8 +254,10 @@ export default function Home() {
   }, []);
 
   const togglePreviewPanel = useCallback(() => {
+    // The preview owns the layout controls on desktop. Keep an editor to return to.
+    if (agentId && !previewPanelCollapsed) setEditPanelCollapsed(false);
     setPreviewPanelCollapsed((prev) => !prev);
-  }, []);
+  }, [agentId, previewPanelCollapsed]);
 
   const updateLayout = useCallback((sizes: number[]) => {
     setPanelSizes(sizes);
@@ -300,6 +366,19 @@ export default function Home() {
     // 如果预览面板已经收起，则不需要自动收起侧边栏，因为空间足够
     if (previewPanelCollapsed) return;
 
+    // Respect manual sidebar choices until the workspace crosses its breakpoint.
+    const workspace = workspaceRef.current;
+    if (agentId && workspace) {
+      let previous: boolean | undefined;
+      const observer = new ResizeObserver(() => {
+        const compact = workspace.clientWidth < 1440;
+        if (previous !== compact) setSidePanelCollapsed(compact);
+        previous = compact;
+      });
+      observer.observe(workspace);
+      return () => observer.disconnect();
+    }
+
     // 初始化检查屏幕宽度
     if (window.innerWidth < 1440) {
       setSidePanelCollapsed(true);
@@ -319,7 +398,7 @@ export default function Home() {
 
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [previewPanelCollapsed]);
+  }, [previewPanelCollapsed, agentId, isDesktop]);
 
   useEffect(() => {
     document.body.classList.add("workbench-body-lock");
@@ -392,15 +471,19 @@ export default function Home() {
         "bg-background text-foreground"
       )}
     >
-      <EditorHeader />
+      <EditorHeader
+        agentOpen={agentOpen}
+        onExpandPreview={agentId && isDesktop && previewPanelCollapsed ? togglePreviewPanel : undefined}
+        onToggleAgent={agentId && isDesktop ? () => setAgentOpen(open => !open) : undefined}
+      />
       {isDesktop ? (
         /* 桌面端布局 */
-        <div className="relative hidden min-h-0 flex-1 w-full md:block">
+        <WorkbenchLayout agentId={agentId} open={agentOpen} onClose={() => setAgentOpen(false)}>
           <div
-            className={cn(
-              "h-full transition-all duration-300",
-              previewPanelCollapsed ? "w-[calc(100%-4rem)]" : "w-full"
-            )}
+            ref={workspaceRef}
+            className={agentId
+              ? "relative h-full min-w-0"
+              : cn("h-full transition-all duration-300", previewPanelCollapsed ? "w-[calc(100%-4rem)]" : "w-full")}
           >
             <ResizablePanelGroup
               key={panelSizes?.join("-")}
@@ -440,13 +523,14 @@ export default function Home() {
                       <EditPanel />
                     </div>
                   </ResizablePanel>
-                  <DragHandle />
+                  <DragHandle disabled={!!agentId && previewPanelCollapsed} />
                 </>
               )}
               {/* 预览面板 - 使用 CSS 隐藏而非条件渲染，确保导出时 #resume-preview 始终在 DOM 中 */}
               <ResizablePanel
                 id="preview-panel"
                 order={3}
+                minSize={agentId && !previewPanelCollapsed ? 32 : 0}
                 collapsible={false}
                 defaultSize={panelSizes?.[2]}
                 className={cn(
@@ -454,9 +538,12 @@ export default function Home() {
                   previewPanelCollapsed && "hidden"
                 )}
               >
+                {/* Reserve the scrollbar before fitting the paper. Otherwise a near-fit
+                    page can alternate between needing a scrollbar and fitting without it. */}
                 <div
                   className="h-full overflow-y-auto"
                   data-preview-scroll-container="true"
+                  style={agentId ? { scrollbarGutter: "stable" } : undefined}
                 >
                   <PreviewPanel
                     sidePanelCollapsed={sidePanelCollapsed}
@@ -469,18 +556,19 @@ export default function Home() {
                 </div>
               </ResizablePanel>
             </ResizablePanelGroup>
+            {!isDesktopApp() && (
+              <PreviewDock
+                sidePanelCollapsed={sidePanelCollapsed}
+                editPanelCollapsed={editPanelCollapsed}
+                previewPanelCollapsed={previewPanelCollapsed}
+                toggleSidePanel={toggleSidePanel}
+                toggleEditPanel={toggleEditPanel}
+                togglePreviewPanel={togglePreviewPanel}
+                resumeContentRef={resumeContentRef}
+              />
+            )}
           </div>
-
-          <PreviewDock
-            sidePanelCollapsed={sidePanelCollapsed}
-            editPanelCollapsed={editPanelCollapsed}
-            previewPanelCollapsed={previewPanelCollapsed}
-            toggleSidePanel={toggleSidePanel}
-            toggleEditPanel={toggleEditPanel}
-            togglePreviewPanel={togglePreviewPanel}
-            resumeContentRef={resumeContentRef}
-          />
-        </div>
+        </WorkbenchLayout>
       ) : (
         /* 移动端布局 */
         <div className="min-h-0 flex-1 md:hidden">

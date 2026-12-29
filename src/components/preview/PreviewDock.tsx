@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback } from "react";
 import {
   Edit2,
   PanelRightClose,
@@ -7,23 +7,15 @@ import {
   Home,
   Copy,
   Download,
-  Printer,
-  FileJson,
-  Loader2,
   Eye,
   FileText,
   Phone
 } from "lucide-react";
-import { RiMarkdownLine } from "@remixicon/react";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { useTranslations } from "@/i18n/compat/client";
 import { useRouter } from "@/lib/navigation";
-import { isDesktopApp } from "@/lib/desktop";
-import { flushDesktopResume } from "@/lib/desktopResumes";
-import { DesktopCopyDialog } from "@/app/app/dashboard/resumes/DesktopCopyDialog";
 import { Dock, DockIcon } from "@/components/magicui/dock";
-import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -31,10 +23,9 @@ import {
   TooltipTrigger
 } from "@/components/ui/tooltip";
 import TemplateSheet from "@/components/shared/TemplateSheet";
-import { GITHUB_REPO_URL, PDF_EXPORT_CONFIG } from "@/config";
+import { GITHUB_REPO_URL } from "@/config";
 import { cn } from "@/lib/utils";
 import { useGrammarCheck } from "@/hooks/useGrammarCheck";
-import { AI_MODEL_CONFIGS } from "@/config/ai";
 import { useResumeStore } from "@/store/useResumeStore";
 import { useAIConfiguration } from "@/hooks/useAIConfiguration";
 import { FAQDialog } from "./FAQDialog";
@@ -93,7 +84,6 @@ const PreviewDock = ({
   togglePreviewPanel,
   resumeContentRef
 }: PreviewDockProps) => {
-  const desktop = isDesktopApp();
   const router = useRouter();
   const t = useTranslations("previewDock");
   const { checkGrammar, isChecking } = useGrammarCheck();
@@ -101,8 +91,6 @@ const PreviewDock = ({
   const duplicateResume = useResumeStore((state) => state.duplicateResume);
   const setActiveResume = useResumeStore((state) => state.setActiveResume);
   const activeResumeId = useResumeStore((state) => state.activeResumeId);
-  const title = useResumeStore((state) => state.activeResume?.title);
-  const [copyId, setCopyId] = useState<string | null>(null);
   const autoOnePage = useResumeStore((state) =>
     Boolean(state.activeResume?.globalSettings?.autoOnePage)
   );
@@ -111,8 +99,6 @@ const PreviewDock = ({
   );
 
   const { checkConfiguration } = useAIConfiguration();
-
-  // ... (keep other hooks)
 
   const handleGrammarCheck = useCallback(async () => {
     if (!checkConfiguration()) {
@@ -143,14 +129,9 @@ const PreviewDock = ({
     window.open(GITHUB_REPO_URL, "_blank");
   };
 
-  const handleCopyResume = useCallback(async () => {
+  const handleCopyResume = useCallback(() => {
     if (!activeResumeId) return;
     try {
-      if (desktop) {
-        await flushDesktopResume(activeResumeId);
-        if (activeResumeId === useResumeStore.getState().activeResumeId) setCopyId(activeResumeId);
-        return;
-      }
       const newId = duplicateResume(activeResumeId);
       const targetPath = `/app/workbench/${newId}`;
       setActiveResume(newId);
@@ -162,22 +143,14 @@ const PreviewDock = ({
           window.location.assign(targetPath);
         }
       });
-    } catch (error) {
-      toast.error(desktop && error instanceof Error ? error.message : t("copyResume.error"));
+    } catch {
+      toast.error(t("copyResume.error"));
     }
-  }, [activeResumeId, desktop, duplicateResume, router, setActiveResume, t]);
+  }, [activeResumeId, duplicateResume, router, setActiveResume, t]);
 
   return (
     <>
-      {desktop && copyId && copyId === activeResumeId && (
-        <DesktopCopyDialog
-          open
-          onOpenChange={open => { if (!open) setCopyId(null); }}
-          bindingId={copyId}
-          title={title ?? ""}
-        />
-      )}
-      <div className="hidden md:flex flex-col items-center fixed top-1/2 right-3 transform -translate-y-1/2 z-[50]">
+      <div className="hidden md:flex flex-col items-center top-1/2 right-3 transform -translate-y-1/2 fixed z-[50]">
         <TooltipProvider delayDuration={0}>
           <Dock className="bg-background/80 border border-border/40 shadow-xl mb-0">
             <div className="flex flex-col gap-2">
@@ -198,7 +171,7 @@ const PreviewDock = ({
                   </TooltipContent>
                 </Tooltip>
               </DockIcon>
-              {!desktop && <DockIcon>
+              <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div
@@ -223,7 +196,7 @@ const PreviewDock = ({
                     </p>
                   </TooltipContent>
                 </Tooltip>
-              </DockIcon>}
+              </DockIcon>
               <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -398,7 +371,7 @@ const PreviewDock = ({
                   </TooltipContent>
                 </Tooltip>
               </DockIcon>
-              {!desktop && <DockIcon>
+              <DockIcon>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
@@ -416,8 +389,8 @@ const PreviewDock = ({
                     <p>{t("github")}</p>
                   </TooltipContent>
                 </Tooltip>
-              </DockIcon>}
-              {!desktop && <ContactPopover
+              </DockIcon>
+              <ContactPopover
                 side="left"
                 align="end"
                 sideOffset={14}
@@ -445,19 +418,15 @@ const PreviewDock = ({
                     <Phone className="h-4 w-4" />
                   </button>
                 </TooltipTrigger>
-              </ContactPopover>}
+              </ContactPopover>
             </div>
           </Dock>
         </TooltipProvider>
 
-        {!desktop && (
-          <>
-            <MagicThread height={60} />
-            <div className="w-[56px] flex justify-center">
-              <FAQDialog />
-            </div>
-          </>
-        )}
+        <MagicThread height={60} />
+        <div className="w-[56px] flex justify-center">
+          <FAQDialog />
+        </div>
       </div>
     </>
   );

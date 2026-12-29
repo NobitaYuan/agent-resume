@@ -26,6 +26,7 @@ const sources: Record<VersionInfo["source"], [string, string]> = {
   manual: ["手动编辑", "Manual edit"], external: ["外部修改", "External edit"],
   restored: ["恢复历史", "Restored"], recovered: ["重新打开时发现修改", "Changes found on reopen"],
   migrated: ["迁移旧简历", "Migrated"],
+  agent: ["Agent 提交", "Agent edit"],
 };
 
 const sections: Record<string, [string, string]> = {
@@ -81,9 +82,10 @@ type HistoryProps = {
   status: Binding["status"];
   unsaved: boolean;
   onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 };
 
-export function ResumeHistoryDialog({ id, status, unsaved, onClose }: HistoryProps) {
+export function ResumeHistoryDialog({ id, status, unsaved, onClose, onCloseAutoFocus }: HistoryProps) {
   const zh = useLocale() === "zh";
   const language = zh ? 0 : 1;
   const revision = useDesktopResumes(state => state.bindings[id]?.revision);
@@ -149,7 +151,7 @@ export function ResumeHistoryDialog({ id, status, unsaved, onClose }: HistoryPro
   const date = new Intl.DateTimeFormat(zh ? "zh-CN" : "en", { dateStyle: "medium", timeStyle: "medium" });
   return (
     <Dialog open onOpenChange={open => { if (!open && !restoring) onClose(); }}>
-      <DialogContent hideClose={restoring}
+      <DialogContent hideClose={restoring} onCloseAutoFocus={onCloseAutoFocus}
         className="h-[88vh] w-[94vw] max-w-6xl grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle className="flex items-center gap-2">

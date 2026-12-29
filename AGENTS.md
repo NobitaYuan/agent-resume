@@ -33,7 +33,7 @@ AgentResume 是基于 Magic Resume（魔方简历）开发的本地优先桌面�
 ### 让用户继续使用自己的 Agent
 
 - 每条会话归属一份简历，工作目录就是该简历目录。多条会话各自维护上下文，共享最新文件。用户可以自由讨论面试、分析岗位或整理素材。切换界面不能改变后台任务的写入目标。
-- 通过 ACP 接入兼容的 Harness（如 Codex、Claude Code），追加简历业务指引，保留原生工具、Skills、MCP 和权限机制。跨平台发现、安装登录、会话恢复与切换优先查阅 [T3 Code 和 Orca 源码索引](docs/plan/AgentResume-PRD.md#harness)。
+- Codex 直接使用本机 `codex app-server`，Claude Code 和其他兼容 Harness 使用 ACP，追加简历业务指引，保留原生工具、Skills、MCP 和权限机制。跨平台发现、安装登录、会话恢复与切换优先查阅 [T3 Code 和 Orca 源码索引](docs/plan/AgentResume-PRD.md#harness)。
 - 随会话挂载[内置 MCP 服务](docs/plan/AgentResume-PRD.md#tools)。`read-document` 读取 PDF 或 Markdown，`import-resume` 导入整份文档内容，`commit-resume` 提交全文或局部修改。Agent 可直接读取正式文件，写入工具只操作会话绑定的简历。工具不可用时说明限制，不绕过校验直接覆盖文件。
 
 ### 保存、预览与恢复

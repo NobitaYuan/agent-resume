@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactElement, useState } from "react";
 import { ImageIcon, Layout, PanelsLeftBottom } from "lucide-react";
 import { motion } from "framer-motion";
 import { useTranslations, useLocale } from "@/i18n/compat/client";
@@ -75,7 +75,7 @@ const TemplatePreview = ({
   );
 };
 
-const TemplateSheet = () => {
+const TemplateSheet = ({ trigger }: { trigger?: ReactElement }) => {
   const t = useTranslations("templates");
   const locale = useLocale();
   const [open, setOpen] = useState(false);
@@ -90,7 +90,7 @@ const TemplateSheet = () => {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <PanelsLeftBottom size={20} />
+        {trigger ?? <PanelsLeftBottom size={20} />}
       </SheetTrigger>
       <SheetContent side="left" className="w-1/2 sm:max-w-1/2">
         <SheetHeader>

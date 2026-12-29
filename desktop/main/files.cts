@@ -117,7 +117,9 @@ export async function readCurrent(folder: Folder) {
   return { document: parseDocument(text), stamp };
 }
 
-export async function writeDocument(path: string, doc: NativeDocument, previous: string | null, folder?: Folder) {
+export async function writeDocument(path: string, doc: NativeDocument, previous: string | null, folder?: Folder,
+                                    signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const temp = join(dirname(path), ".agentresume-" + randomUUID() + ".tmp");
   const handle = await open(temp, "wx", 0o600);
   try {
@@ -127,14 +129,18 @@ export async function writeDocument(path: string, doc: NativeDocument, previous:
     } finally { await handle.close(); }
     if (folder) await verifyFolder(folder);
     if (previous === null) {
+      signal?.throwIfAborted();
       // Publish a new file exclusively. A concurrently created original must win.
       try { await link(temp, path); }
       catch (error) {
         if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        signal?.throwIfAborted();
         await copyFile(temp, path, constants.COPYFILE_EXCL);
       }
     } else {
       if (await fileStamp(path) !== previous) throw new FileProblem("磁盘文件已变化，请重试以应用最新编辑。");
+      // Once rename starts, the result must be observed even if the caller cancels.
+      signal?.throwIfAborted();
       await rename(temp, path);
     }
   } finally { await unlink(temp).catch(() => {}); }

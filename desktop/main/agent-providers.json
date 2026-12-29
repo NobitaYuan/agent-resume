@@ -1,0 +1,14 @@
+{
+  "codex": {
+    "name": "Codex",
+    "adapter": null,
+    "variable": "CODEX_PATH",
+    "login": "codex login"
+  },
+  "claude": {
+    "name": "Claude Code",
+    "adapter": "claude-agent-acp",
+    "variable": "CLAUDE_CODE_EXECUTABLE",
+    "login": "claude auth login"
+  }
+}

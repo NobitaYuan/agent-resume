@@ -1,6 +1,6 @@
 # AgentResume 桌面端技术设计
 
-本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。实测范围见 [P0 技术验证](../research/windows-probe.md)、[P1 桌面入口](../research/desktop-p1.md)和 [P2 本机文件与历史](../research/desktop-p2.md)。桌面端已使用目录中的正式文件和本机 SQLite。下文的会话、适配器和 Agent 工具仍属后续目标。
+本方案用于首版开发。产品约定以 [PRD v0.5](AgentResume-PRD.md) 为准，任务顺序见[开发路线图](roadmap.md)。实测范围见 [P0 技术验证](../research/windows-probe.md)、[P1 桌面入口](../research/desktop-p1.md)、[P2 本机文件与历史](../research/desktop-p2.md)和 [P3 工作台 Agent 对话](../research/desktop-p3.md)。P3 支持一份简历多条对话，每条对话分别绑定两款 Agent 的原生上下文，写入使用 `commit-resume`。外部原生会话关联与文档导入工具尚待实现。
 
 ## 1. 先保住用户已有的工作方式
 
@@ -12,7 +12,7 @@
 | 在现有仓库增量开发 | 保留 `src/` 和 Web 构建，新增桌面入口和适配层。暂不迁移整个前端、复制编辑器或拆成多包仓库。新的桌面能力优先在桌面端验收。 |
 | 沿用 TanStack Start | Web 构建保留服务端入口。P1 通过[独立配置](../../vite.desktop.config.ts)预渲染 SPA 入口 `_shell.html`，应用协议按路由返回同一份入口文件。打包时只需客户端资源，无需携带上游 Node 服务及其依赖。 |
 | 简历存磁盘，应用记录使用 SQLite | 目录可拷走，任意兼容编辑器都能打开 JSON。主进程使用内置 `node:sqlite` 将目录关联和快照存入应用数据目录下的 `resumes.sqlite`。 |
-| 先接 ACP v1，保留替换适配器的空间 | 已验证两个指定版本的适配器能在本机发起真实提交。若原生功能差异阻碍 PRD 验收，再按功能评估 Codex app-server 或 Claude Agent SDK。 |
+| Codex 使用原生 App Server，Claude Code 保留 ACP v1 | 对话层统一管理简历、会话、工具提交和界面。按 Agent 分开处理启动、认证、原生协议与权限。避免通用协议损失 Codex 的工具状态、审核和原生配置。 |
 
 详细依据见[魔方简历](../research/magic-resume.md)、[T3 Code](../research/t3code.md)、[Orca](../research/orca.md)。两款参考应用都区分原生接入和通用 ACP。借鉴它们的会话和平台处理方式，避免把某个客户端的能力直接当作 ACP 的保证。
 
@@ -26,9 +26,12 @@ flowchart LR
     R --> DB[("应用数据 / SQLite")]
     Main --> S["会话管理"]
     S --> DB
-    S <-->|ACP stdio| A["适配器和用户的 Agent"]
+    S <-->|JSON-RPC stdio| Cx["本机 Codex App Server"]
+    S <-->|ACP stdio| A["Claude Code 及兼容适配器"]
     A -->|按原生权限读取| F
     A <-->|MCP stdio| M["会话绑定的工具进程"]
+    Cx -->|按原生权限读取| F
+    Cx <-->|MCP stdio| M
     M <-->|本地进程通信| R
     R -->|保存事件| Main
     Main --> P["本机打印窗口"]
@@ -41,8 +44,8 @@ flowchart LR
 | `desktop/main/` | 窗口、应用协议、系统文件选择、生命周期。注册 IPC，校验调用窗口和参数。 |
 | `desktop/preload/` | 仅暴露明确的操作和订阅，例如打开目录、提交修改、恢复历史、发送消息。禁止向页面暴露通用 shell、文件系统或原始 IPC。 |
 | `desktop/main/library.cts`、`files.cts`、`document.cts`、`catalog.cts` | 目录关联与队列、文件读写、校验合并、索引与历史。应用对正式文件的写入统一经过 `ResumeLibrary`。 |
-| `desktop/services/`（计划） | 后续管理会话与适配器进程，复用已有文件服务。 |
-| `desktop/mcp/` | 把三个工具的 stdio 请求转给已绑定的应用服务。工具进程不维护第二套简历状态。 |
+| `desktop/main/agent-*.cts`、`codex-*.cts`、`acp*.cts` | 会话层负责简历绑定、审批、历史和回执。Codex 与 ACP 驱动分别处理协议与配置，共用本机进程通信和文件服务。 |
+| `desktop/mcp/` | 把工具的 stdio 请求转给已绑定的应用服务。工具进程不维护第二套简历状态。 |
 | `desktop/bridge.d.cts`、`src/lib/desktopResumes.ts` | 限定桌面通信接口。前端按关联标识管理在途编辑、保存状态、外部更新及 P1 数据迁移。文档校验与合并在主进程执行。 |
 | `src/` 现有页面与组件 | 路由、编辑状态、自动保存状态、预览和新对话区。通过窄接口调用桌面服务，便于保留上游回归测试。 |
 
@@ -82,22 +85,27 @@ flowchart LR
 
 ### 应用数据库
 
-P2 管理简历关联、快照与默认保存位置。会话部分为后续设计。
+P2 管理简历关联、快照与默认保存位置。P3 将对话与简历快照分开保存。升级时在一次事务内将旧版每份简历的时间线与原生绑定迁入同一条会话，保留消息顺序，迁移失败整体回滚。
 
 | 记录 | 关键字段与约束 |
 | --- | --- |
 | `default_location` | 最多一条记录，保存自定义父目录的真实路径和文件系统标识。恢复默认并保存后清除此记录。 |
 | `resumes` | `bindingId`、目录及文件系统标识、目录名是否由应用管理、文档 ID、最近打开时间、关联状态、旧版迁移标识。正文从文件加载。 |
 | `resume_versions` | 关联标识、递增序号、时间、变更字段、完整快照、来源。保留数量按简历计算。 |
-| `sessions` / `messages` | 每条会话只属一个关联，消息按会话内序号排列。存可见文本、必要工具摘要和切换标记。 |
-| `provider_sessions` | 会话、Harness、原生会话 ID、对应目录和恢复状态。用户可读历史独立于原生状态。 |
-| `settings` | 非敏感偏好。登录凭据由原工具持有。 |
+| `agent_threads` | 按简历关联 ID 保存对话 ID、标题、最近使用的 Agent 和更新时间。 |
+| `agent_active_threads` | 每份简历单独记录最近选中的对话。后台消息不改变选中项。 |
+| `agent_messages` | 按简历关联 ID 和对话 ID 查找，按写入顺序回放。存可见文本、工具摘要、回执和切换标记。 |
+| `agent_sessions` | 按简历关联 ID、对话 ID 和 Harness 记录原生会话 ID、目录、文件系统标识、是否尝试过发送及待移交标记。登录凭据由原工具持有。 |
 
 ## 4. Agent、会话与工具
 
-**启动前。** 区分发现命令、启动适配器、已认证、会话可用、工具可写这五个结果。Windows 重点覆盖从开始菜单启动时的环境、`.cmd` 与实际可执行文件、空格和中文路径。按实际版本选择可用的本机程序，明确显示回退或安装引导。不要替换用户全局配置。未安装时仍可手动编辑。
+**启动前。** 区分发现命令、启动服务或适配器、已认证、会话可用、工具可写这五个结果。Windows 重点覆盖从开始菜单启动时的环境、`.cmd` 与实际可执行文件、空格和中文路径。按实际版本选择可用的本机程序，明确显示回退或安装引导。不要替换用户全局配置。未安装时仍可手动编辑。
 
-**会话。** 按 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)协商能力。新建和恢复都传入对应目录、合并后的 MCP 列表与按需追加的指引。缺少 `systemPrompt` 时只在首条普通消息补充，跳过原生命令。模型、推理强度、速度和权限按会话返回值渲染。不要硬编码原型的模型列表。
+**驱动边界。** `AgentSession` 维护简历目标、历史、审批队列与保存回执。驱动负责把原生消息转成公共事件，在每个会话中单独维护协议能力。通信层只管理进程和请求，避免把原始协议包、配置文件或登录凭据交给界面。
+
+**会话。** Codex 直接启动本机 [App Server](https://developers.openai.com/codex/app-server/)，通过标准输入输出传输 JSON-RPC。用 `thread/start` 与 `thread/resume` 对接新旧原生线程。保留当前简历目录与用户的 MCP，按会话追加业务指引和提交工具。用 `turn/start` 发起请求，等待匹配线程与轮次的 `turn/completed`。停止时使用 `turn/interrupt`。不在失败时静默切换协议或重发消息。权限申请必须由当前对话处理，不在渲染进程暴露任意 RPC。
+
+Claude Code 等兼容实现继续按 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)协商能力。缺少 `systemPrompt` 时只在首条普通消息补充，跳过原生命令。模型、推理强度、速度和权限按会话返回值渲染。不要硬编码原型的模型列表。
 
 **绑定。** 后台任务保存启动时的目录关联和会话身份，切换页面不改变目标。每个工具进程使用独立、可撤销的本地通道，服务端核实绑定，拒绝跨目录目标和过期请求。切换 Harness 时保留可见时间线，新建或恢复自己的原生会话，仅移交可用上下文。切换、断线或停止时处理未完成审批及旧通道。恢复回放要去重，不重复执行工具。
 
@@ -117,7 +125,7 @@ Agent 原生文件操作仍遵循用户配置。优先用原生权限约束正�
 | 部分 | 实现分工 | T3 Code 交互参考 |
 | --- | --- | --- |
 | 消息输入 | Tiptap 使用独立于简历表单的编辑器实例。按会话保留未发送内容和附件，支持当前 Harness 的斜杠命令。 | [输入编辑器](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/ComposerPromptEditorTiptap.tsx#L15-L39) · [输入区组合](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/ChatComposer.tsx#L4910) |
-| 回复正文 | Streamdown 渲染流式 Markdown。参考[仓库已有用法](../../src/components/shared/ai/AIPolishDialog.tsx#L347)，数据来自当前会话的 ACP 事件。 | [消息时间线](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/MessagesTimeline.tsx#L140-L162) |
+| 回复正文 | Streamdown 渲染流式 Markdown。参考[仓库已有用法](../../src/components/shared/ai/AIPolishDialog.tsx#L347)，数据来自当前会话的标准化事件。 | [消息时间线](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/MessagesTimeline.tsx#L140-L162) |
 | 操作与反馈 | 用 shadcn/ui 组合附件控件、工具卡、权限审批、停止与重试操作。首页与工作台共用[模型选择弹窗](AgentResume-PRD.md#model-picker)。 | [工具详情与审批](https://github.com/pingdotgg/t3code/blob/a542d9c372d8c9646d4bb379c985176a62bacc24/apps/web/src/components/chat/TimelineWorkEntryRow.tsx#L479) |
 
 时间线分别呈现消息正文、工具状态和审批请求。工具卡按调用 ID 更新。只有收到简历服务的写入回执后，才显示「已保存」和变更栏目。即使回复仍在生成，预览也应立即反映已保存的结果。

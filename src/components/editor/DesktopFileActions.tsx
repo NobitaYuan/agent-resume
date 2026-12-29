@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, History, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "@/i18n/compat/client";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,6 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ResumeHistoryDialog } from "./ResumeHistoryDialog";
 
 export function DesktopFileActions({ id }: { id: string }) {
   const zh = useLocale() === "zh";
@@ -24,7 +23,6 @@ export function DesktopFileActions({ id }: { id: string }) {
   const save = saves[id];
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   if (!binding) return null;
 
   const failed = save?.state === "failed";
@@ -53,7 +51,7 @@ export function DesktopFileActions({ id }: { id: string }) {
   }
 
   return (
-    <div className="mx-3 flex min-w-0 flex-1 items-center justify-between gap-2">
+    <div className="mx-3 flex min-w-0 flex-1 items-center">
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="ghost" size="sm" className={cn(
@@ -113,12 +111,6 @@ export function DesktopFileActions({ id }: { id: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <Button variant="ghost" size="sm" className="h-8" onClick={() => setHistoryOpen(true)}>
-        <History />{zh ? "历史版本" : "Version history"}
-      </Button>
-      {historyOpen && (
-        <ResumeHistoryDialog id={id} unsaved={failed} status={binding.status} onClose={() => setHistoryOpen(false)} />
-      )}
     </div>
   );
 }

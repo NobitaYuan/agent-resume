@@ -24,7 +24,9 @@
 }
 
 .tiptap {
-  min-height: 300px;
+  &:not([data-agent-composer]) {
+    min-height: 300px;
+  }
   border-radius: 0 0 4px 4px;
   ul {
     list-style-type: disc;

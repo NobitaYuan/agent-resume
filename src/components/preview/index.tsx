@@ -3,12 +3,14 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { DEFAULT_TEMPLATES } from "@/config";
 import { cn } from "@/lib/utils";
+import { isDesktopApp } from "@/lib/desktop";
 import { useResumeStore } from "@/store/useResumeStore";
 import { useAutoOnePage } from "@/hooks/useAutoOnePage";
 import { useTranslations } from "@/i18n/compat/client";
 import { normalizeFontFamily } from "@/utils/fonts";
 import { getPageContentHeight, RESUME_LAYOUT_CSS } from "@/utils/resumeLayout";
 import ResumeTemplateComponent from "../templates";
+import { DesktopPreviewToolbar } from "./DesktopPreviewToolbar";
 
 interface PreviewPanelProps {
   sidePanelCollapsed: boolean;
@@ -79,6 +81,30 @@ const PreviewPanel = React.forwardRef<HTMLDivElement, PreviewPanelProps>(
 
     const startRef = useRef<HTMLDivElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
+    const desktop = isDesktopApp();
+    const [fit, setFit] = React.useState({ scale: 1, height: 0, width: 0 });
+    // Scale only the paper around #resume-preview. Pagination, one-page fitting
+    // and the exported document still use the original A4 dimensions.
+    React.useLayoutEffect(() => {
+      const panel = previewRef.current;
+      const paper = startRef.current;
+      if (!desktop || !panel || !paper) return;
+      const measure = () => {
+        const width = paper.offsetWidth;
+        if (!width || !panel.clientWidth) return;
+        const scale = Math.min(1, Math.max(1, panel.clientWidth - 32) / width);
+        setFit({
+          scale,
+          height: Math.ceil(paper.offsetHeight * scale),
+          width: width * scale,
+        });
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(panel);
+      observer.observe(paper);
+      return () => observer.disconnect();
+    }, [desktop, activeResume?.id]);
     const internalResumeContentRef = useRef<HTMLDivElement>(null);
     const resumeContentRef = (ref as React.MutableRefObject<HTMLDivElement>) || internalResumeContentRef;
     const pagePadding = activeResume?.globalSettings?.pagePadding || 0;
@@ -129,19 +155,23 @@ const PreviewPanel = React.forwardRef<HTMLDivElement, PreviewPanelProps>(
     return (
       <div
         ref={previewRef}
-        className="relative w-full h-full bg-gray-100 dark:bg-background"
-        style={{
-          fontFamily: selectedFontFamily,
-        }}
+        className={cn("relative w-full bg-gray-100 dark:bg-background", desktop ? "min-h-full py-4" : "h-full")}
+        style={desktop ? undefined : { fontFamily: selectedFontFamily }}
       >
-        <div className="py-4 ml-4 px-4 min-h-screen flex justify-center scale-[58%] origin-top md:scale-90 md:origin-top-left">
+        <div
+          data-resume-paper={desktop ? "" : undefined}
+          className={desktop
+            ? "relative mx-auto flex flex-col items-center justify-end overflow-clip bg-white shadow-lg"
+            : "py-4 ml-4 px-4 min-h-screen flex justify-center scale-[58%] origin-top md:scale-90 md:origin-top-left"}
+          style={desktop ? { width: fit.width, height: fit.height } : undefined}
+        >
           <div
             ref={startRef}
+            style={desktop ? { transform: `scale(${fit.scale})` } : undefined}
             className={cn(
               "w-[210mm] min-w-[210mm] min-h-[297mm]",
               "bg-white",
-              "shadow-lg",
-              "relative mx-auto self-start"
+              desktop ? "absolute left-0 top-0 origin-top-left" : "relative mx-auto self-start shadow-lg"
             )}
           >
             <div
@@ -230,6 +260,15 @@ const PreviewPanel = React.forwardRef<HTMLDivElement, PreviewPanelProps>(
               )}
             </div>
           </div>
+          {desktop && !previewPanelCollapsed && (
+            <DesktopPreviewToolbar
+              sidePanelCollapsed={sidePanelCollapsed}
+              editPanelCollapsed={editPanelCollapsed}
+              toggleSidePanel={toggleSidePanel}
+              toggleEditPanel={toggleEditPanel}
+              togglePreviewPanel={togglePreviewPanel}
+            />
+          )}
         </div>
       </div>
     );

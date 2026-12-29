@@ -2,15 +2,16 @@ import React, { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "@/i18n/compat/client";
 import {
   AlertCircle,
+  Bot,
   ShieldCheck,
   ShieldAlert,
   Edit2,
-  Undo2,
-  Redo2,
+  Eye,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import PdfExport from "../shared/PdfExport";
 import { useResumeStore } from "@/store/useResumeStore";
@@ -24,6 +25,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { getFileHandle, getConfig } from "@/utils/fileSystem";
 import { DesktopFileActions } from "./DesktopFileActions";
+import { EditorHistoryControls } from "./EditorHistoryControls";
 
 const LazyGrammarCheckDrawer = React.lazy(() =>
   import("./grammar/GrammarCheckDrawer").then((mod) => ({
@@ -33,9 +35,12 @@ const LazyGrammarCheckDrawer = React.lazy(() =>
 
 interface EditorHeaderProps {
   isMobile?: boolean;
+  agentOpen?: boolean;
+  onToggleAgent?: () => void;
+  onExpandPreview?: () => void;
 }
 
-export function EditorHeader({ isMobile }: EditorHeaderProps) {
+export function EditorHeader({ isMobile, agentOpen, onToggleAgent, onExpandPreview }: EditorHeaderProps) {
   const desktop = isDesktopApp();
   const locale = useLocale();
   const resumeId = useResumeStore((state) => state.activeResumeId);
@@ -52,26 +57,10 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
     window.addEventListener("beforeunload", finishTitle, true);
     return () => window.removeEventListener("beforeunload", finishTitle, true);
   }, [desktop, resumeId]);
-  const undo = useResumeStore((state) => state.undo);
-  const redo = useResumeStore((state) => state.redo);
-  const hasUndo = useResumeStore((state) =>
-    Boolean(
-      state.activeResumeId &&
-        (state.history[state.activeResumeId]?.length ?? 0) > 0
-    )
-  );
-  const hasRedo = useResumeStore((state) =>
-    Boolean(
-      state.activeResumeId &&
-        (state.future[state.activeResumeId]?.length ?? 0) > 0
-    )
-  );
   const errorCount = useGrammarStore((state) => desktop ? 0 : state.errors.length);
   const [grammarDrawerMounted, setGrammarDrawerMounted] = useState(false);
   const router = useRouter();
   const t = useTranslations();
-  const undoLabel = t("richEditor.undo");
-  const redoLabel = t("richEditor.redo");
 
   useEffect(() => {
     if (errorCount > 0) {
@@ -106,52 +95,13 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
     checkBackup();
   }, [desktop]);
 
-  useEffect(() => {
-    const isEditableTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) {
-        return false;
-      }
-
-      return (
-        target.isContentEditable ||
-        target.closest("[contenteditable='true']") ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
-      );
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const isModifierPressed = event.metaKey || event.ctrlKey;
-      if (!isModifierPressed || isEditableTarget(event.target)) {
-        return;
-      }
-      if (desktop && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-
-      const key = event.key.toLowerCase();
-      if (key === "z" && !event.shiftKey) {
-        event.preventDefault();
-        undo();
-        return;
-      }
-
-      if (key === "y" || (key === "z" && event.shiftKey)) {
-        event.preventDefault();
-        redo();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [desktop, undo, redo]);
-
   return (
     <motion.header
       className="sticky top-0 z-10 h-16 shrink-0 border-b bg-background"
       initial={{ y: -100 }}
       animate={{ y: 0 }}
     >
-      <div className="flex items-center justify-between px-6 h-full pr-2">
+      <div className="flex h-full items-center justify-between pl-6 pr-4">
         <div className="flex items-center space-x-4 scrollbar-hide">
           <motion.div
             className="flex items-center space-x-2 shrink-0 cursor-pointer"
@@ -190,7 +140,12 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
                 cancelTitle.current = false;
                 setTitleDraft(undefined);
               }}
-              className="w-56 text-sm h-8 bg-muted/30 border-transparent hover:bg-muted/60 focus:bg-background transition-colors px-2.5 py-1 pr-8 shadow-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:border-border rounded-md font-medium text-foreground/90 hover:text-foreground"
+              className={cn(
+                "w-56 text-sm h-8 border-transparent transition-colors px-2.5 py-1 pr-8 shadow-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:border-border rounded-md font-medium text-foreground/90 hover:text-foreground",
+                desktop
+                  ? "bg-transparent hover:border-border hover:bg-white focus:bg-white dark:hover:bg-card dark:focus:bg-card"
+                  : "bg-muted/30 hover:bg-muted/60 focus:bg-background"
+              )}
               placeholder={desktop && locale === "en" ? "Resume title" : "简历名称"}
             />
             <Edit2 className="w-3.5 h-3.5 absolute right-2.5 text-muted-foreground/40 pointer-events-none transition-colors group-hover:text-muted-foreground/80" />
@@ -255,43 +210,7 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
 
         {desktop && resumeId && <DesktopFileActions key={resumeId} id={resumeId} />}
 
-        <div className="flex items-center space-x-3">
-          <div className="hidden md:flex items-center gap-1">
-            <TooltipProvider delayDuration={100}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={undo}
-                    disabled={!hasUndo}
-                    aria-label={undoLabel}
-                  >
-                    <Undo2 className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{undoLabel}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-            <TooltipProvider delayDuration={100}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={redo}
-                    disabled={!hasRedo}
-                    aria-label={redoLabel}
-                  >
-                    <Redo2 className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{redoLabel}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
+        <div className="flex shrink-0 items-center gap-2.5">
           {grammarDrawerMounted && (
             <React.Suspense fallback={null}>
               <LazyGrammarCheckDrawer />
@@ -309,9 +228,36 @@ export function EditorHeader({ isMobile }: EditorHeaderProps) {
              </div>
           )}
 
-          <div className="md:flex items-center ">
-            <PdfExport />
-          </div>
+          {onExpandPreview && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={locale === "zh" ? "展开预览" : "Show preview"}
+              onClick={onExpandPreview}
+            >
+              <Eye />
+              <span className="hidden xl:inline">{locale === "zh" ? "展开预览" : "Show preview"}</span>
+            </Button>
+          )}
+          <EditorHistoryControls key={resumeId} id={resumeId} />
+          {onToggleAgent && (
+            <Button
+              variant={agentOpen ? "default" : "outline"}
+              className={cn(
+                "rounded-xl border px-4",
+                agentOpen ? "border-transparent" : "border-primary bg-transparent text-primary hover:bg-transparent hover:text-primary hover:shadow-sm"
+              )}
+              aria-label={agentOpen
+                ? (locale === "en" ? "Collapse Agent chat" : "收起 Agent 对话")
+                : (locale === "en" ? "Open Agent chat" : "打开 Agent 对话")}
+              aria-expanded={agentOpen}
+              onClick={onToggleAgent}
+            >
+              <Bot className="!size-[18px]" />
+              Agent
+            </Button>
+          )}
+          <PdfExport />
         </div>
       </div>
     </motion.header>

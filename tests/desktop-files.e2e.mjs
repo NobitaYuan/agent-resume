@@ -394,6 +394,14 @@ async function waitSaved(folder, title, name) {
   assert.fail("The expected title and name were not written to resume.json");
 }
 
+async function openHistory(page) {
+  await button(page.locator("header"), "历史版本").click();
+  const menu = page.getByRole("menu");
+  await menu.getByRole("menuitem", { name: "查看历史版本", exact: true }).click();
+  await menu.waitFor({ state: "hidden" });
+  await page.locator("[data-history-versions]").waitFor();
+}
+
 async function recover(page, folder, manual) {
   // Exercise replace-style external saves, followed by a malformed in-place edit.
   const externalName = "外部输入";
@@ -404,7 +412,7 @@ async function recover(page, folder, manual) {
   await writeFile(official(folder), "{");
   await page.locator("header [role=status]").filter({ hasText: "简历文件损坏或丢失" }).waitFor();
   await checkEditor(page, externalName);
-  await button(page, "历史版本").click();
+  await openHistory(page);
   const rows = page.locator("[data-history-versions] button");
   const manualRow = rows.filter({ hasText: "手动编辑" }).first();
   await manualRow.waitFor();
@@ -500,10 +508,13 @@ test("desktop folder bindings, history, materials and relocation survive restart
     await button(original, "重新定位").click();
     await button(original, "编辑").click();
     assert.equal(await checkEditor(page, editedName), binding);
-    await button(page, "历史版本").click();
+    await openHistory(page);
     await page.locator("[data-history-versions] button").filter({ hasText: "恢复历史" }).waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(() =>
+      document.activeElement === document.querySelector('header button[aria-haspopup="menu"]')
+    );
     await back(page);
     await button(original, "更多操作").click();
     await page.getByRole("menuitem", { name: "重命名" }).click();
