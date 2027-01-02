@@ -32,6 +32,11 @@ await build({
     win: { icon: "public/icon.png" },
     extraResources: [
       { from: "LICENSE", to: "LICENSE" },
+      { from: "build/renderer/client/client-licenses.json", to: "client-licenses.json" },
+      {
+        from: dirname(require.resolve("pdfjs-dist/package.json")), to: "pdfjs",
+        filter: ["build/pdf.min.mjs", "build/pdf.worker.min.mjs", "cmaps/**/*", "standard_fonts/**/*", "LICENSE"],
+      },
       { from: "build/adapters", to: "adapters", filter: ["claude.mjs", "LICENSES.txt"] },
       { from: "build/desktop/mcp", to: "mcp", filter: ["*.cjs"] },
     ],

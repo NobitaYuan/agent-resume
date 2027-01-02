@@ -5,7 +5,7 @@ import { useResumeStore } from "@/store/useResumeStore";
 import { clearHistoryGroup } from "@/store/resumeHistory";
 import { RESUME_DOC_PREFIX, RESUME_INDEX_KEY, RESUME_STORAGE_KEY } from "@/store/resumePersistence";
 import { getPreferredLocale } from "@/i18n/runtime";
-import { blankResumeState, blankResumeStateEn } from "@/config/initialResumeData";
+import { blankResumeState, blankResumeStateEn, initialResumeState, initialResumeStateEn } from "@/config/initialResumeData";
 import { DEFAULT_TEMPLATES } from "@/config";
 import { useNameQuestions, withNameChoice } from "./desktopNaming";
 import { isDesktopApp } from "./desktop";
@@ -18,6 +18,7 @@ type LibraryState = {
   defaultLocation?: DefaultLocation;
   bindings: Record<string, Binding>;
   saves: Record<string, SaveState>;
+  agentChange?: { id: string; sections: string[] };
   ready: boolean;
   error?: string;
   legacyCount: number;
@@ -37,6 +38,7 @@ interface Edit {
   base: ResumeData;
   edited: ResumeData;
   resetHistory?: boolean;
+  agentSections?: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
   running?: Promise<void>;
 }
@@ -50,7 +52,7 @@ function status(id: string, value: SaveState) {
 // The editor and route use the binding ID. The native document ID stays on
 // disk and in exported JSON, even when several files contain the same ID.
 function accept(record: FileRecord, resetHistory = false) {
-  const { bindingId: id, document, ...meta } = record;
+  const { bindingId: id, document, agentSections, ...meta } = record;
   if ((state().bindings[id]?.revision ?? -1) > record.revision) return id;
   update(s => ({ bindings: { ...s.bindings, [id]: { bindingId: id, ...meta } } }));
   if (!document) return id;
@@ -64,6 +66,13 @@ function accept(record: FileRecord, resetHistory = false) {
       useResumeStore.setState(s => ({
         history: { ...s.history, [id]: [] }, future: { ...s.future, [id]: [] },
       }));
+    }
+    // Publish only when the preview can show the committed value. Let the
+    // existing field-level save merge any keystrokes already in flight.
+    if (agentSections?.length && store().activeResumeId === id) {
+      pending.agentSections ??= new Set();
+      for (const section of agentSections) pending.agentSections.add(section);
+      if (!pending.running) void flushDesktopResume(id).catch(() => {});
     }
     return id;
   }
@@ -87,6 +96,9 @@ function accept(record: FileRecord, resetHistory = false) {
     }));
   } finally { applying = false; }
   status(id, { state: "saved" });
+  if (agentSections?.length && store().activeResumeId === id) {
+    update({ agentChange: { id, sections: agentSections } });
+  }
   return id;
 }
 
@@ -134,7 +146,9 @@ export async function flushDesktopResume(id: string): Promise<void> {
     // from the submitted value belongs to the next write.
     if (sent === edit.edited) edits.delete(id);
     else edit.base = sent;
-    accept(record, edit.resetHistory);
+    accept(edit.agentSections && sent === edit.edited
+      ? { ...record, agentSections: Array.from(edit.agentSections) }
+      : record, edit.resetHistory);
   }).catch(error => {
     status(id, { state: "failed", error: message(error) });
     throw error;
@@ -235,19 +249,50 @@ export const copyDirectoryPath = (id: string) => files().copyPath(id);
 export const listVersions = (id: string) => files().versions(id);
 export const getVersion = async (id: string, version: number) => await files().version(id, version) as ResumeData;
 
-export async function createDesktopResume(templateId: string | null, choice?: DirectoryChoice, title?: string, color?: string) {
-  const english = getPreferredLocale() === "en";
+// Share the desktop preview's placeholders with explicitly requested samples.
+// Only the section labels come from the upstream demonstration resume.
+export function desktopTemplateExample(english: boolean): Omit<ResumeData, "id" | "createdAt" | "updatedAt" | "templateId"> {
   const blank = english ? blankResumeStateEn : blankResumeState;
+  const { menuSections } = english ? initialResumeStateEn : initialResumeState;
+  return {
+    ...blank,
+    menuSections: menuSections.map(section => ({ ...section })),
+    basic: {
+      ...blank.basic, name: english ? "Example Name" : "示例姓名",
+      title: english ? "Example Job Title" : "示例职位",
+    },
+    skillContent: english ? "<p>Example skills · List skills relevant to the role.</p>" : "<p>示例技能 · 列出与目标岗位相关的技能。</p>",
+    experience: [{
+      id: "example-experience", company: english ? "Example Technology Ltd." : "示例科技有限公司",
+      position: english ? "Example Position" : "示例岗位", date: "", visible: true,
+      details: english ? "<p>Layout example · Describe your responsibilities here.</p>" : "<p>排版示例 · 在这里简述你的工作职责。</p>",
+    }],
+    projects: [{
+      id: "example-project", name: english ? "Example Project" : "示例项目",
+      role: english ? "Example Role" : "示例角色", date: "", visible: true,
+      description: english ? "<p>Layout example · Describe the problem and your contribution.</p>" : "<p>排版示例 · 写明项目解决的问题和你的贡献。</p>",
+    }],
+    education: [{
+      id: "example-education", school: english ? "Example School" : "示例学校",
+      major: english ? "Example Major" : "示例专业", degree: "", startDate: "", endDate: "", visible: true,
+    }],
+  };
+}
+
+export async function createDesktopResume(templateId: string | null, choice?: DirectoryChoice, title?: string,
+    { color, includeExamples }: { color?: string; includeExamples?: boolean } = {}) {
+  const english = getPreferredLocale() === "en";
   const template = DEFAULT_TEMPLATES.find(item => item.id === templateId);
+  const base = template && includeExamples ? desktopTemplateExample(english) : english ? blankResumeStateEn : blankResumeState;
   const data = {
-    ...blank, title: title || (english ? "Untitled resume" : "未命名简历"),
+    ...base, title: title || (english ? "Untitled resume" : "未命名简历"),
     templateId: template?.id ?? DEFAULT_TEMPLATES[0].id,
-    basic: template ? { ...blank.basic, layout: template.basic.layout } : blank.basic,
+    basic: template ? { ...base.basic, layout: template.basic.layout } : base.basic,
     globalSettings: template ? {
-      ...blank.globalSettings, themeColor: color || template.colorScheme.primary,
+      ...base.globalSettings, themeColor: color || template.colorScheme.primary,
       sectionSpacing: template.spacing.sectionGap, paragraphSpacing: template.spacing.itemGap,
       pagePadding: template.spacing.contentPadding,
-    } : blank.globalSettings,
+    } : base.globalSettings,
   };
   const record = await withNameChoice(name => files().create(data, choice?.token, name));
   return record && accept(record);

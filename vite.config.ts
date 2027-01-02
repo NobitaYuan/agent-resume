@@ -4,7 +4,10 @@ import viteReact from "@vitejs/plugin-react";
 import tsconfigPaths from "vite-tsconfig-paths";
 
 export const createConfig = (desktop = false) => defineConfig({
-  build: desktop ? { outDir: "build/renderer" } : {},
+  build: desktop ? {
+    outDir: "build/renderer",
+    license: { fileName: "client-licenses.json" },
+  } : {},
   server: {
     port: 3000
   },

@@ -19,6 +19,7 @@ const sandbox = { type: "workspaceWrite", writableRoots: [], networkAccess: fals
   excludeTmpdirEnvVar: true, excludeSlashTmp: true };
 let initialized = false;
 let resumed = false;
+let changedSkills = false;
 let threadId, turn, approval, resolvedRequestId;
 let mcp, mcpRequest = 0;
 const pending = new Map();
@@ -174,6 +175,19 @@ async function handle({ method, params, id, result }) {
         isDefault: false, serviceTiers: [{ id: "fast", name: "Fast", description: "" }],
       }], nextCursor: null });
     }
+    case "skills/list": {
+      if (!process.env.TEST_SKILLS) return send({ id, error: { code: -32601, message: "Method not found" } });
+      assert.deepEqual(params.cwds.map(path => relative(cwd, path)), [""]);
+      const skill = { name: "project-analysis", description: "完整说明", enabled: true,
+        interface: { shortDescription: "项目分析" }, path: "/demo/SKILL.md" };
+      return reply({ data: [
+        { cwd: cwd + "/other", skills: [{ ...skill, name: "wrong-workspace" }] },
+        { cwd, skills: changedSkills ? [{ name: "new-skill", enabled: true, shortDescription: "更新" }] : [
+          skill, skill, { ...skill, enabled: false, name: "disabled" },
+          { ...skill, name: "disabled-plugin-skill", pluginId: "disabled-plugin" }, null,
+        ] },
+      ] });
+    }
     case "thread/start":
     case "thread/resume": {
       assert.ok(initialized);
@@ -188,8 +202,16 @@ async function handle({ method, params, id, result }) {
         return send({ id, error: { code: -32600, message, data: { details: "private-fixture" } } });
       }
       assert.ok(params.developerInstructions.includes(developerInstructions));
-      assert.match(params.developerInstructions, /commit-resume/);
-      await mount(params.config);
+      if (process.env.TEST_CATALOG) {
+        assert.equal(method, "thread/start");
+        assert.equal(params.ephemeral, true);
+        assert.equal(params.developerInstructions, developerInstructions);
+        assert.deepEqual(params.config, {});
+      } else {
+        assert.notEqual(params.ephemeral, true);
+        assert.match(params.developerInstructions, /commit-resume/);
+        await mount(params.config);
+      }
       const turns = resumed ? [{ id: randomUUID(), status: "completed", items: [
         { id: randomUUID(), type: "agentMessage", text: "历史回放" },
       ] }] : [];
@@ -197,7 +219,7 @@ async function handle({ method, params, id, result }) {
         thread: { id: threadId, sessionId: randomUUID(), status: { type: process.env.TEST_STATUS || "idle" },
           canAcceptDirectInput: !process.env.TEST_BLOCKED, cwd, turns },
         cwd, model, modelProvider: "openai", reasoningEffort: "medium", approvalPolicy: "on-request",
-        approvalsReviewer: "user", sandbox, disabledPluginIds: [], runtimeWorkspaceRoots: [cwd],
+        approvalsReviewer: "user", sandbox, disabledPluginIds: ["disabled-plugin"], runtimeWorkspaceRoots: [cwd],
         instructionSources: [], activePermissionProfile: null, serviceTier: null,
       });
     }
@@ -242,6 +264,12 @@ async function handle({ method, params, id, result }) {
         notify("turn/completed", { threadId, turn: previous });
       }
       const text = params.input.filter(input => input.type === "text").map(input => input.text).join("");
+      if (process.env.TEST_SKILLS && text.endsWith("$project-analysis 分析")) {
+        assert.deepEqual(params.input.at(-1), { type: "text", text: "$project-analysis 分析", text_elements: [] });
+        changedSkills = true;
+        notify("skills/changed", {});
+        return answer("技能", "已更新");
+      }
       if (text.endsWith("查看活动")) return activity(params.input);
       if (text.endsWith("撤回可见内容")) {
         const ids = { threadId, turnId: turn.id };

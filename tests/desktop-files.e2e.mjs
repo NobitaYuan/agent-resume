@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { _electron as electron } from "playwright";
+import { launchDesktop } from "./fixtures/desktop-project.mjs";
 
 const project = resolve(fileURLToPath(new URL("../", import.meta.url)));
 const dashboard = "agentresume://local/app/dashboard/resumes";
@@ -25,7 +25,7 @@ async function withDesktop(dir, check) {
   for (const key of Object.keys(env)) {
     if (/^(?:HOME|USERPROFILE|AGENTRESUME_DEV_ORIGIN|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
   }
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath, env: { ...env, HOME: home, USERPROFILE: home },
     args: [...(executablePath ? [] : [project]), `--user-data-dir=${profile}`],
   });
@@ -426,7 +426,9 @@ async function recover(page, folder, manual) {
   assert.equal((await read(folder)).basic.name, manual.basic.name);
 }
 
-test("desktop folder bindings, history, materials and relocation survive restart", { timeout: 150_000 }, async t => {
+// This scenario boots three hidden Electron processes and exercises two
+// restart boundaries. Keep per-action timeouts short even on a slow desktop.
+test("desktop folder bindings, history, materials and relocation survive restart", { timeout: 300_000 }, async t => {
   const temp = await realpath(tmpdir());
   const dir = await mkdtemp(join(temp, "agentresume-desktop-files-"));
   t.after(async () => {

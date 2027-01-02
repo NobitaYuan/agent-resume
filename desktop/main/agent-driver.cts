@@ -21,6 +21,7 @@ export interface DriverEvents {
 
 export interface AgentDriver {
   open(input: {
+    catalogOnly?: boolean;
     mcp?: Awaited<ReturnType<typeof openChannel>>["mcp"];
     instructions: string;
     sessionId?: string;

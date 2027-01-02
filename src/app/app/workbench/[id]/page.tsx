@@ -5,6 +5,7 @@ import { Eye, Edit2, Menu, PanelLeft, Minimize2 } from "lucide-react";
 import { EditorHeader } from "@/components/editor/EditorHeader";
 import { SidePanel } from "@/components/editor/SidePanel";
 import { EditPanel } from "@/components/editor/EditPanel";
+import { MaterialWorkspace } from "@/components/materials/MaterialWorkspace";
 import PreviewPanel from "@/components/preview";
 import PreviewDock from "@/components/preview/PreviewDock";
 import { MobileWorkbench } from "@/components/mobile/MobileWorkbench";
@@ -16,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/i18n/compat/client";
 import { isDesktopApp } from "@/lib/desktop";
+import { wantsAgentPanel, markPanelOpened } from "@/lib/desktopFirstTurn";
 import { useResumeStore } from "@/store/useResumeStore";
 import { Button } from "@/components/ui/button";
 import {
@@ -224,7 +226,13 @@ export const runtime = "edge";
 export default function Home() {
   const resumeId = useResumeStore(state => state.activeResumeId);
   const agentId = isDesktopApp() ? resumeId : null;
-  const [agentOpen, setAgentOpen] = useState(() => !!agentId && window.innerWidth >= DOCK_AGENT_AT);
+  const [agentOpen, setAgentOpen] = useState(() => !!agentId && (window.innerWidth >= DOCK_AGENT_AT || wantsAgentPanel(agentId)));
+  useEffect(() => {
+    if (agentId && wantsAgentPanel(agentId)) {
+      setAgentOpen(true);
+      markPanelOpened(agentId);
+    }
+  }, [agentId]);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [sidePanelCollapsed, setSidePanelCollapsed] = useState(false);
   const [editPanelCollapsed, setEditPanelCollapsed] = useState(false);
@@ -519,9 +527,11 @@ export default function Home() {
                     defaultSize={panelSizes?.[1]}
                     className="bg-background"
                   >
-                    <div className="h-full">
-                      <EditPanel />
-                    </div>
+                    {agentId ? (
+                      <MaterialWorkspace key={agentId} id={agentId} openChat={() => setAgentOpen(true)}>
+                        <EditPanel />
+                      </MaterialWorkspace>
+                    ) : <div className="h-full"><EditPanel /></div>}
                   </ResizablePanel>
                   <DragHandle disabled={!!agentId && previewPanelCollapsed} />
                 </>

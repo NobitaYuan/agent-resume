@@ -87,6 +87,11 @@ export class AgentThreads {
     return this.publish();
   }
 
+  imported(threadId: string) {
+    this.reload();
+    return this.select(threadId);
+  }
+
   async beforeDirectoryChange() {
     await Promise.all(Array.from(this.sessions.values(), session => session.beforeDirectoryChange()));
   }

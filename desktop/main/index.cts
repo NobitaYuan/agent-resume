@@ -32,7 +32,12 @@ async function openEditor() {
     if (!isAppPage(new URL(target), origin)) event.preventDefault();
   });
   window.once("ready-to-show", () => window.show());
-  window.on("closed", () => { editor = undefined; });
+  window.on("closed", () => {
+    editor = undefined;
+    // A hidden PDF reader must not keep Agent tasks alive after the only
+    // visible window closes. macOS keeps the application open by design.
+    if (process.platform !== "darwin" && BrowserWindow.getAllWindows().length) app.quit();
+  });
   await window.loadURL(origin + home);
 }
 

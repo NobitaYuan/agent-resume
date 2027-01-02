@@ -2,7 +2,7 @@ import { RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DesktopChat } from "@/lib/desktopAgent";
 
-type Props = { chat: DesktopChat; zh: boolean; disabled: boolean };
+type Props = { chat: Pick<DesktopChat, "lastRequest" | "send" | "connect">; zh: boolean; disabled: boolean };
 
 export function AgentRecovery({ chat, zh, disabled }: Props) {
   const { lastRequest } = chat;

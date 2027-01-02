@@ -65,7 +65,7 @@ test("migration groups each legacy resume into one ordered thread without distur
   assert.equal(thread.provider, "claude");
   assert.deepEqual(history.load("a").messages.map(m => m.id), ["z", "a", "x"]);
   assert.deepEqual(history.native("a", "codex"), {
-    sessionId: "codex-a", directory: "dir-a", identity: "file-a", attempted: true, handoff: false,
+    sessionId: "codex-a", directory: "dir-a", identity: "file-a", attempted: true, handoff: undefined,
   });
   assert.equal(history.native("a", "claude").attempted, false, "a switch alone did not send a turn");
   assert.equal(history.native("b", "codex").attempted, true);
@@ -83,6 +83,45 @@ test("migration groups each legacy resume into one ordered thread without distur
     assert.equal(sql.prepare("SELECT document FROM resume_versions").get().document, "unchanged");
     assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(), []);
   });
+});
+
+test("a P3 database keeps its native threads, selected chat and timeline when adding draft fields", async t => {
+  const db = await fixture(t);
+  const old = db.open();
+  const first = old.current("a");
+  old.write("a", "codex", { id: "u1", role: "user", text: "准备面试" }, first);
+  old.remember("a", "codex", "original-dir", "original-folder", "native-1", first);
+  old.markAttempted("a", "codex", first);
+  const second = old.create("a", "claude");
+  old.write("a", "claude", { id: "u2", role: "user", text: "第二条对话" }, second);
+  const before = old.list("a");
+  const native = old.native("a", "codex", first);
+  db.close();
+  db.sql(sql => sql.exec(`
+    DROP TABLE agent_imports;
+    ALTER TABLE agent_messages DROP COLUMN attachments;
+    ALTER TABLE agent_messages DROP COLUMN unsentDefaults;
+  `));
+  const upgraded = db.open();
+  assert.deepEqual(upgraded.list("a"), before);
+  assert.equal(upgraded.current("a"), second);
+  assert.deepEqual(upgraded.native("a", "codex", first), native);
+  assert.equal(upgraded.load("a", first).messages[0].attachments, undefined);
+  assert.equal(upgraded.importedThread("a", "codex", "native-1"), undefined);
+  const options = { model: "first", options: { mode: "read-only" } };
+  upgraded.write("a", "claude", {
+    id: "u3", role: "user", status: "pending", text: "只读分析",
+    attachments: ["附件/岗位.md"], unsentDefaults: options,
+  }, second);
+  db.close();
+  const reopened = db.open();
+  const [past, draft] = reopened.load("a", second).messages;
+  assert.equal(past.id, "u2");
+  assert.equal(draft.status, "failed");
+  assert.deepEqual(draft.attachments, ["附件/岗位.md"]);
+  assert.deepEqual(draft.unsentDefaults, options);
+  assert.deepEqual(reopened.native("a", "codex", first), native);
+  db.sql(sql => assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(), []));
 });
 
 test("adding tool details to an existing threaded database preserves old failures and new reasons", async t => {
@@ -150,7 +189,7 @@ test("background writes retain the selected thread, ordered messages and separat
   const first = history.current("a");
   assert.deepEqual(history.load("a"), { messages: [], provider: null });
   history.write("a", "codex", { id: "1", role: "user", text: "  第一行\n  " + "📄".repeat(60) });
-  history.remember("a", "codex", "dir", "file", "first", first, true);
+  history.remember("a", "codex", "dir", "file", "first", first, "fresh");
   history.markAttempted("a", "codex", first);
   const second = history.create("a", "claude");
   history.write("a", "claude", { id: "2", role: "user", text: "另一条会话" });
@@ -174,9 +213,9 @@ test("background writes retain the selected thread, ordered messages and separat
   assert.equal(reopened.load("a").messages[1].status, "done");
   reopened.remember("a", "codex", "dir", "file", "first");
   assert.equal(reopened.native("a", "codex").attempted, true);
-  assert.equal(reopened.native("a", "codex").handoff, true);
+  assert.equal(reopened.native("a", "codex").handoff, "fresh");
   reopened.finishHandoff("a", "codex", first);
-  assert.equal(reopened.native("a", "codex").handoff, false);
+  assert.equal(reopened.native("a", "codex").handoff, undefined);
   reopened.remember("a", "codex", "dir", "file", "replacement");
   assert.equal(reopened.native("a", "codex").attempted, false);
   assert.equal(reopened.native("a", "codex", second).sessionId, "second");
@@ -189,7 +228,7 @@ test("foreign thread IDs and message collisions cannot select, rewrite or expose
   const first = history.current("a");
   const second = history.current("b");
   history.write("a", "codex", { id: "shared", role: "user", text: "保留" });
-  history.remember("a", "codex", "dir", "file", "original", first, true);
+  history.remember("a", "codex", "dir", "file", "original", first, "fresh");
   const attempt = { id: "shared", role: "user", text: "拒绝" };
   assert.equal(history.native("b", "codex", first), undefined);
   for (const op of [
@@ -205,5 +244,5 @@ test("foreign thread IDs and message collisions cannot select, rewrite or expose
   assert.equal(history.list("b")[0].title, "");
   assert.equal(history.load("a").messages[0].text, "保留");
   assert.equal(history.native("a", "codex").attempted, false);
-  assert.equal(history.native("a", "codex").handoff, true);
+  assert.equal(history.native("a", "codex").handoff, "fresh");
 });

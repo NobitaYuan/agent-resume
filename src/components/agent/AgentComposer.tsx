@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { useAgentSuggestions } from "./AgentSuggestions";
+import type { AgentCommand } from "../../../desktop/bridge.cjs";
 
 // The composer is a plain-text document. Do not share marks, pasted HTML,
 // shortcuts or undo history with the resume editor.
@@ -26,6 +28,10 @@ function textOf(editor: Editor) {
 }
 
 interface ComposerProps {
+  id: string;
+  placeholder?: string;
+  commands?: AgentCommand[];
+  onAttach: (path: string) => void;
   zh: boolean;
   value: string;
   onChange: (value: string) => void;
@@ -33,7 +39,7 @@ interface ComposerProps {
   onSend: () => void;
 }
 
-export function AgentComposer({ zh, value, onChange, canSend, onSend }: ComposerProps) {
+export function AgentComposer({ id, commands, onAttach, placeholder, zh, value, onChange, canSend, onSend }: ComposerProps) {
   const editor = useEditor({
     extensions,
     content: documentFor(value),
@@ -51,6 +57,7 @@ export function AgentComposer({ zh, value, onChange, canSend, onSend }: Composer
     },
   });
 
+  const suggestions = useAgentSuggestions(editor, { id, zh, commands, onAttach });
   useEffect(() => {
     if (!editor || editor.isDestroyed || textOf(editor) === value) return;
     editor.commands.setContent(documentFor(value), { emitUpdate: false });
@@ -73,17 +80,19 @@ export function AgentComposer({ zh, value, onChange, canSend, onSend }: Composer
         event.stopPropagation();
       }}
       onKeyDownCapture={event => {
-        if (!editor || event.key !== "Enter" || event.nativeEvent.isComposing ||
+        if (!editor || event.nativeEvent.isComposing ||
             event.keyCode === 229 || editor.view.composing) return;
+        if (suggestions.handleKey(event) || event.key !== "Enter") return;
         event.preventDefault();
         event.stopPropagation();
         if (event.shiftKey) editor.commands.splitBlock();
         else if (canSend) onSend();
       }}
     >
+      {suggestions.menu}
       {!value && (
         <span className="pointer-events-none absolute text-muted-foreground">
-          {zh ? "想讨论什么，或修改哪一段？" : "Ask a question or request an edit…"}
+          {placeholder ?? (zh ? "想讨论什么？输入 @ 引用素材" : "Ask a question, or type @ for files")}
         </span>
       )}
       <EditorContent editor={editor} />

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, Paperclip } from "lucide-react";
 import { Streamdown, type StreamdownProps } from "streamdown";
 import { cn } from "@/lib/utils";
 import type { AgentMessage } from "@/lib/desktopAgent";
@@ -87,6 +87,11 @@ export function MessageRow({ item, zh, streamingId, onInspect }: Omit<TurnProps,
   return (
     <div data-agent-role={item.role} className="min-w-0">
       <Message id={item.id} role={item.role} text={item.text} status={item.id === streamingId ? "running" : item.status} />
+      {item.role === "user" && item.attachments?.map(path => (
+        <div key={path} title={path} className="ml-auto mt-1 flex w-fit max-w-[90%] items-center gap-1.5 text-xs text-muted-foreground">
+          <Paperclip className="size-3 shrink-0" /><span className="truncate">{path}</span>
+        </div>
+      ))}
       {item.role === "user" && item.status === "failed" && (
         <p className="mt-1 text-right text-xs text-destructive">{zh ? "未发送" : "Not sent"}</p>
       )}

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, ChevronDown, History, Loader2, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, History, Import, Loader2, Plus, Search } from "lucide-react";
+import { ImportChat } from "./ImportChat";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { AgentThread, DesktopChat } from "@/lib/desktopAgent";
@@ -20,6 +21,7 @@ function threadStatus(phase: AgentThread["phase"], zh: boolean) {
 export function AgentThreadPicker({ chat, zh }: { chat: DesktopChat; zh: boolean }) {
   const { state, switching } = chat;
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const threads = state?.threads ?? [];
   const active = threads.find(thread => thread.id === state?.threadId);
@@ -84,8 +86,8 @@ export function AgentThreadPicker({ chat, zh }: { chat: DesktopChat; zh: boolean
                   key={thread.id} type="button" aria-label={title} title={title}
                   aria-current={selected} data-agent-thread-id={thread.id}
                   className={cn(
-                    "block w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-blue-50/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-400 dark:hover:bg-blue-400/10",
-                    selected && "bg-blue-50 text-blue-700 dark:bg-blue-400/10 dark:text-blue-200"
+                    "block w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/40",
+                    selected && "bg-foreground/[0.06] font-medium"
                   )}
                   onClick={() => {
                     setOpen(false);
@@ -102,7 +104,7 @@ export function AgentThreadPicker({ chat, zh }: { chat: DesktopChat; zh: boolean
                     {status && <span className={cn(
                       "flex min-w-0 items-center gap-1",
                       thread.phase === "permission" ? "text-amber-700 dark:text-amber-300" :
-                        thread.phase === "error" ? "text-destructive" : "text-blue-700 dark:text-blue-300"
+                        thread.phase === "error" ? "text-destructive" : "text-foreground"
                     )}>
                       {thread.phase === "running" && <Loader2 className="size-3 animate-spin" />}
                       <span className="truncate">{status}</span>
@@ -119,11 +121,20 @@ export function AgentThreadPicker({ chat, zh }: { chat: DesktopChat; zh: boolean
                 : (zh ? "这份简历还没有对话" : "No chats for this resume yet")}
             </p>}
           </div>
+          {chat.agents.some(info => info.provider === "codex" && info.available) && (
+            <div className="border-t p-1.5">
+              <Button variant="ghost" size="sm" className="w-full justify-start rounded-lg text-xs"
+                onClick={() => { setOpen(false); setQuery(""); setImporting(true); }}>
+                <Import />{zh ? "导入 Codex 会话" : "Import Codex chat"}
+              </Button>
+            </div>
+          )}
         </PopoverContent>
       </Popover>
+      {importing && <ImportChat chat={chat} zh={zh} close={() => setImporting(false)} />}
       <Button
         variant="ghost" size="sm" aria-label={create} title={create} disabled={!state || switching}
-        className="h-8 shrink-0 gap-1 rounded-lg px-2 text-xs hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-400/10 dark:hover:text-blue-200"
+        className="h-8 shrink-0 gap-1 rounded-lg px-2 text-xs hover:bg-foreground/5"
         onClick={() => void chat.newThread()}
       >
         <Plus />{create}

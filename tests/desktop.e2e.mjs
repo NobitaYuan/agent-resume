@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { _electron as electron } from "playwright";
+import { launchDesktop } from "./fixtures/desktop-project.mjs";
 
 // Run after pnpm desktop:build, or point AGENTRESUME_TEST_EXE at the packaged app.
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -106,18 +106,21 @@ async function checkPrintDialog(app, page) {
     const canceled = await window.agentResume.exportPdf(payload);
     const invalid = await window.agentResume.exportPdf({ ...payload, margin: -1 })
       .then(() => "accepted", () => "rejected");
-    const { agent } = window.agentResume;
+    const { agent, materials } = window.agentResume;
     const unbound = await agent.get("unregistered-folder").then(() => "accepted", () => "rejected");
+    const unboundMaterials = await materials.list("unregistered-folder", "").then(() => "accepted", () => "rejected");
     return {
       canceled, invalid, node: typeof window.require, bridge: Object.keys(window.agentResume).sort(),
-      agent: Object.keys(agent).sort(), unbound,
+      agent: Object.keys(agent).sort(), materials: Object.keys(materials).sort(), unbound, unboundMaterials,
     };
   });
   assert.deepEqual(result, {
     canceled: "cancelled", invalid: "rejected", node: "undefined",
-    bridge: ["agent", "exportPdf", "onResumeChange", "resumes", "saveBeforeUnload"],
-    agent: ["connect", "discover", "get", "newThread", "onChange", "respond", "selectThread", "send", "setModel", "setOption", "stop"],
-    unbound: "rejected",
+    bridge: ["agent", "exportPdf", "materials", "onResumeChange", "resumes", "saveBeforeUnload"],
+    agent: ["catalog", "connect", "discover", "externalChats", "get", "importChat", "newThread", "onChange",
+      "respond", "selectThread", "send", "setModel", "setOption", "stop"],
+    materials: ["choose", "drop", "list", "onChange", "open", "pick", "place", "release", "reveal", "search", "stage", "stageMarkdown"],
+    unbound: "rejected", unboundMaterials: "rejected",
   });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 }
@@ -288,7 +291,7 @@ async function runDesktop(profile, check) {
     for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
     env.PATH = join(process.env.SystemRoot, "System32");
   }
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath,
     env,
     args: [...(executablePath ? [] : [root]), `--user-data-dir=${profile}`],
@@ -364,6 +367,8 @@ async function checkHistoryMenu(page, field, read) {
   await history.click();
   assert.equal(await undo.isDisabled(), true, "Undo must not reapply a stale pre-external snapshot");
   assert.equal(await redo.isDisabled(), true);
+  // Wait for the menu to settle and reach an enabled item before dismissing it.
+  await menu.getByRole("menuitem", { name: "查看历史版本" }).hover();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
 
@@ -426,6 +431,7 @@ test("P1 migration, failed write retry, and closing with a pending edit", { time
     assert.equal((await read()).basic.name, "失败时保留");
     assert.equal((await read()).title, "外部保留");
     await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await checkHistoryMenu(page, field, read);
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("magic-resume-doc:demo"))), old);
     const titleInput = page.getByPlaceholder("简历名称", { exact: true });

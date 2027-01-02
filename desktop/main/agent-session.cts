@@ -1,16 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { AgentActivity, AgentMessage, AgentPermission, AgentProvider, AgentState } from "../bridge.cjs";
+import type { AgentActivity, AgentCommand, AgentDefaults, AgentMessage, AgentPermission, AgentProvider, AgentState } from "../bridge.cjs";
 import type { AgentTarget, ResumeLibrary } from "./library.cjs";
 import { buildPrompt, instructions, recentConversation, sectionLabels } from "./agent-instructions.cjs";
 import type { AgentUpdate, Approval, Configuration, SessionOptions } from "./agent-protocol.cjs";
 import { createDriver, historyReaders, type AgentDriver } from "./agent-driver.cjs";
 import { AgentFailure, ConfigRejected, loginRequired, SessionMissing } from "./agent-errors.cjs";
 import type { AdapterLaunch } from "./agent-rpc.cjs";
-import { openChannel } from "./agent-channel.cjs";
+import { openChannel, type ResumeTool } from "./agent-channel.cjs";
+import { readDocument } from "./document-reader.cjs";
+import { fields } from "./agent-protocol.cjs";
 import type { ToolUpdate } from "./agent-tools.cjs";
-import { AgentHistory } from "./agent-history.cjs";
+import { AgentHistory, type Handoff } from "./agent-history.cjs";
 import providers from "./agent-providers.json";
 import { errorText, FileProblem, verifyFolder } from "./files.cjs";
+import { verifyAttachments } from "./materials.cjs";
 
 type Pending = { permission: AgentPermission; toolCallId?: string; resolve: (id: string | null) => void };
 type Session = {
@@ -20,7 +23,7 @@ type Session = {
   channel?: Awaited<ReturnType<typeof openChannel>>;
   sessionId?: string;
   guidance?: string;
-  handoff?: boolean;
+  handoff?: Handoff;
   attempted?: boolean;
   options: SessionOptions;
 };
@@ -120,11 +123,12 @@ export class AgentSession {
     }
   }
 
-  private append(role: AgentMessage["role"], text: string, status?: AgentMessage["status"], toolDetail?: string,
-                 activity?: AgentMessage["activity"]): AgentMessage {
+  private append(role: AgentMessage["role"], text: string, status?: AgentMessage["status"],
+                 { toolDetail, activity, attachments, unsentDefaults }: Pick<AgentMessage, "toolDetail" | "activity" | "attachments" | "unsentDefaults"> = {}): AgentMessage {
     if (role !== "assistant") this.flushStream();
     const msg = { id: randomUUID(), provider: this.state.provider ?? undefined, role, text, status,
-      ...(toolDetail && { toolDetail }), ...(activity && { activity }) };
+      ...(toolDetail && { toolDetail }), ...(activity && { activity }),
+      ...(attachments?.length && { attachments }), ...(unsentDefaults && { unsentDefaults }) };
     this.state.messages.push(msg);
     if (role !== "assistant") this.persist(msg);
     return msg;
@@ -143,7 +147,7 @@ export class AgentSession {
     const id = reviewFor ?? event.id;
     const tool = this.tools.get(id);
     if (!tool) {
-      this.tools.set(id, this.append("tool", title || "执行工具", status, toolDetail, event.activity));
+      this.tools.set(id, this.append("tool", title || "执行工具", status, { toolDetail, activity: event.activity }));
       return;
     }
     const previous = tool.status;
@@ -165,6 +169,17 @@ export class AgentSession {
   }
 
   private finishTools(unfinished: "interrupted" | "unconfirmed") {
+    // A partial reply is useful on the local timeline, but must never become
+    // a completed exchange in another Agent's context. A crash leaves the
+    // persisted running status unconfirmed on the next launch.
+    const prompt = this.promptMessage;
+    if (prompt?.status === "pending") {
+      prompt.status = "failed";
+      this.persist(prompt);
+    } else if (prompt?.status === "running") {
+      prompt.status = unfinished === "interrupted" ? "interrupted" : undefined;
+      this.persist(prompt);
+    }
     this.promptMessage = undefined;
     this.flushStream();
     for (const message of this.tools.values()) {
@@ -200,6 +215,7 @@ export class AgentSession {
   private update(session: Session, id: string, event: AgentUpdate) {
     if (this.session !== session || session.sessionId !== id) return;
     if (event.type === "configuration") this.configure(session, event.options);
+    else if (event.type === "commands") this.state.commands = event.commands;
     else if (event.type === "model") this.state.model = event.id;
     else if (event.type === "mode") this.currentMode(event.id);
     else if (!this.task || !this.inTurn()) return;
@@ -216,7 +232,7 @@ export class AgentSession {
       if (!prior) {
         if (!event.text) return;
         this.flushStream();
-        this.stream = this.append("assistant", event.text, undefined, undefined, event.activity);
+        this.stream = this.append("assistant", event.text, undefined, { activity: event.activity });
         if (event.itemId) this.replies.set(event.itemId, this.stream);
       } else {
         if (event.activity) prior.activity = event.activity;
@@ -279,13 +295,35 @@ export class AgentSession {
     this.publish();
   }
 
-  private async commit(session: Session, args: unknown) {
+  private async useTool(session: Session, tool: ResumeTool, args: unknown) {
     const task = this.task;
     if (!task || this.session !== session || !session.sessionId || !this.inTurn()) {
       throw new FileProblem("当前会话没有可提交的任务。");
     }
+    if (tool === "read-document") {
+      if (!fields(args) || typeof args.path !== "string" || !args.path ||
+          Object.keys(args).some(key => !["path", "startPage", "endPage", "format"].includes(key))) {
+        throw new FileProblem("请指定当前简历目录中的 PDF 或 Markdown 文件。");
+      }
+      if (args.format !== undefined && args.format !== "text" && args.format !== "image") {
+        throw new FileProblem("读取格式只能为 text 或 image。");
+      }
+      const page = (value: unknown) => {
+        if (value === undefined) return;
+        if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new FileProblem("页码必须为正整数。");
+        return value;
+      };
+      await verifyFolder(session.target);
+      task.signal.throwIfAborted();
+      const content = await readDocument(session.target.directory, args.path, {
+        startPage: page(args.startPage), endPage: page(args.endPage), format: args.format, signal: task.signal,
+      });
+      await verifyFolder(session.target);
+      task.signal.throwIfAborted();
+      return content;
+    }
     try {
-      const result = await this.deps.library.agentCommit(session.target, args, task.signal);
+      const result = await this.deps.library.agentCommit(session.target, args, task.signal, tool);
       const sections = result.changedSections.map(key => sectionLabels[key] ?? key).join("、");
       const text = !result.changed ? "内容未变化，无需保存。" :
         "已保存 · " + (sections || "简历") + (result.historySaved ? "" : "（历史记录写入失败）");
@@ -319,7 +357,7 @@ export class AgentSession {
       this.draining.add(exit);
       void exit.then(() => this.draining.delete(exit));
     }
-    Object.assign(this.state, { toolReady: false, models: [], model: undefined, settings: [] });
+    Object.assign(this.state, { toolReady: false, models: [], model: undefined, settings: [], commands: undefined });
   }
 
   private fail(error: unknown) {
@@ -328,12 +366,6 @@ export class AgentSession {
     // A restore can fail before the first prompt reaches the provider.
     // Preserve that bubble for an explicit retry, including a connect-only retry.
     const retryId = this.requestId ?? (failure.resumeFailed ? this.state.retryId : undefined);
-    const unsent = failure.resumeFailed && retryId
-      ? this.state.messages.find(item => item.id === retryId) : undefined;
-    if (unsent && unsent.status !== "failed") {
-      unsent.status = "failed";
-      this.persist(unsent);
-    }
     Object.assign(this.state, { phase: "error", error: failure.message,
       needsLogin: failure.needsLogin, resumeFailed: failure.resumeFailed, retryId });
     if (failure.needsLogin) this.state.auth = "unauthenticated";
@@ -386,6 +418,9 @@ export class AgentSession {
     task.signal.throwIfAborted();
     const launch = await this.deps.launch(provider);
     task.signal.throwIfAborted();
+    // A peer can announce commands before session/new or session/load returns.
+    // Keep only the snapshot for the native session we actually opened.
+    const earlyCommands = new Map<string, AgentCommand[]>();
     const client = createDriver(provider, launch, target.directory, {
       auth: status => {
         if (this.session !== session) return;
@@ -393,7 +428,10 @@ export class AgentSession {
         if (status === "unauthenticated") this.fail(loginRequired(provider));
         else this.publish();
       },
-      update: (id, event) => this.update(session, id, event),
+      update: (id, event) => {
+        if (!session.sessionId && event.type === "commands") earlyCommands.set(id, event.commands);
+        else this.update(session, id, event);
+      },
       permission: (id, request, signal) => this.permission(session, id, request, signal),
       disconnected: error => { if (this.session === session) this.fail(error); },
     });
@@ -411,7 +449,7 @@ export class AgentSession {
       if (this.session !== session) return;
       this.state.toolReady = ready;
       this.publish();
-    }, args => this.commit(session, args)).catch(() => undefined);
+    }, (tool, args) => this.useTool(session, tool, args)).catch(() => undefined);
     if (task.signal.aborted) { channel?.close(); task.signal.throwIfAborted(); }
     session.channel = channel;
     const input = { mcp: channel?.mcp, instructions: instructions(name), history: this.state.messages };
@@ -424,18 +462,26 @@ export class AgentSession {
       if (!restore || restore.attempted || !(error instanceof SessionMissing)) throw error;
       task.signal.throwIfAborted();
       restore = undefined;
+      earlyCommands.clear();
       result = await client.open(input);
     }
     task.signal.throwIfAborted();
     const { sessionId, guidance, options, recovered } = result;
     if (recovered?.size) this.applyHistoryDetails(recovered);
     session.sessionId = sessionId;
+    this.state.commands = earlyCommands.get(sessionId);
+    earlyCommands.clear();
     session.guidance = guidance;
     this.configure(session, options);
     session.attempted = restore?.attempted ?? false;
-    session.handoff = fresh || !!previous?.handoff;
+    // A switch can fail even before an ID is issued. Recompute the gap from
+    // this thread on reconnect, including after restarting the desktop app.
+    const imported = !previous && this.deps.history.needsImportHandoff(this.id, threadId);
+    if (fresh || imported) session.handoff = "fresh";
+    else if (previous?.handoff) session.handoff = previous.handoff;
+    else if (recentConversation(this.state.messages, this.requestId, provider)) session.handoff = "switch";
     this.deps.history.remember(this.id, provider, target.directory, target.identity, sessionId, threadId, session.handoff);
-    if (fresh) this.append("system", "已切换到新上下文。下次发送时将附带本对话的近期文字，原生上下文未恢复。");
+    if (fresh) this.append("system", "已切换到新上下文。原生上下文未恢复，下次普通消息会附带可用的近期问答。");
     return session;
   }
 
@@ -473,29 +519,72 @@ export class AgentSession {
   }
 
   private changeSetting(session: Session, key: string, value: string) {
-    const { model, settings } = this.state;
-    const snapshot = session.options;
     this.state.error = undefined;
     this.state.phase = "configuring";
     this.run(async task => {
-      let result: Configuration;
-      try { result = await session.client.change(session.sessionId!, key, value); }
+      try {
+        await this.applySetting(session, key, value, task.signal);
+        // Changing effort must not discard an explicit read-only choice.
+        const unsent = this.lastUnsent();
+        if (unsent?.unsentDefaults) {
+          const choice = unsent.unsentDefaults;
+          if (key === "model") choice.model = this.state.model;
+          else if (choice.options && Object.hasOwn(choice.options, key) &&
+              this.state.settings.some(item => item.id === key && item.value === value)) {
+            choice.options[key] = value;
+          }
+          this.persist(unsent);
+        }
+      }
       catch (error) {
         if (task.signal.aborted || !(error instanceof ConfigRejected)) throw error;
         this.state.error = error.message;
         return;
       }
-      task.signal.throwIfAborted();
-      // A full server push while the request was in flight supersedes its
-      // reply. Never replay prior options (especially permission choices).
-      if (snapshot !== session.options) return;
-      if (result.type === "configuration") this.configure(session, result.options);
-      else if (result.type === "model" && this.state.model === model) this.state.model = result.id;
-      else if (result.type === "mode" && this.state.settings === settings) this.currentMode(result.id);
     });
   }
 
-  start(provider: AgentProvider, text?: string, fresh = false) {
+  private async applySetting(session: Session, key: string, value: string, signal: AbortSignal) {
+    const { model, settings } = this.state;
+    const snapshot = session.options;
+    const result: Configuration = await session.client.change(session.sessionId!, key, value);
+    signal.throwIfAborted();
+    // A server push supersedes the response. Never replay stale settings.
+    if (snapshot !== session.options) return;
+    if (result.type === "configuration") this.configure(session, result.options);
+    else if (result.type === "model" && this.state.model === model) this.state.model = result.id;
+    else if (result.type === "mode" && this.state.settings === settings) this.currentMode(result.id);
+  }
+
+  private async configureFirstTurn(session: Session, defaults: AgentDefaults, signal: AbortSignal) {
+    // The target directory may have different models and policy. Recheck
+    // each explicit choice against this session, starting with the model.
+    const fail = () => new FileProblem("当前简历不支持所选模型或参数。请重新连接，检查模型和权限后再发送。");
+    if (defaults.model && defaults.model !== this.state.model) {
+      if (!this.state.models.some(item => item.id === defaults.model)) throw fail();
+      await this.applySetting(session, "model", defaults.model, signal);
+    }
+    const options = Object.entries(defaults.options ?? {});
+    for (const [key, value] of options) {
+      const setting = this.state.settings.find(item => item.id === key);
+      if (key === "model" || !setting?.choices.some(option => option.id === value)) throw fail();
+      if (value !== setting.value) await this.applySetting(session, key, value, signal);
+    }
+    if ((defaults.model && this.state.model !== defaults.model) ||
+        options.some(([key, value]) => !this.state.settings.some(item => item.id === key && item.value === value))) throw fail();
+  }
+
+  private lastUnsent() {
+    // A stopped task can leave a system notice after its user message.
+    for (let i = this.state.messages.length - 1; i >= 0; i--) {
+      const item = this.state.messages[i];
+      if (item.role === "user") {
+        return item.status === "failed" && item.provider === this.state.provider ? item : undefined;
+      }
+    }
+  }
+
+  start(provider: AgentProvider, text?: string, fresh = false, attachments: string[] = [], defaults?: AgentDefaults) {
     if (this.closed) throw new FileProblem("会话已关闭。");
     if (this.task) throw new FileProblem("请先停止当前任务。");
     if (typeof provider !== "string" || !Object.hasOwn(providers, provider)) throw new FileProblem("请选择已支持的 Agent。");
@@ -505,45 +594,65 @@ export class AgentSession {
     this.historyLookup?.abort();
     if (!text || provider !== this.state.provider) this.disconnect();
     const previous = this.state.provider;
-    const retry = previous === provider && this.state.retryId
-      ? this.state.messages.find(message => message.id === this.state.retryId && message.text === text)
-      : undefined;
+    // A restart loses the transient retry ID. Only the last explicitly
+    // unsent bubble can be reused, and only on an identical manual resend.
+    const pending = this.lastUnsent();
+    const retry = pending && previous === provider && pending.provider === provider && pending.text === text &&
+      JSON.stringify(pending.attachments ?? []) === JSON.stringify(attachments) ? pending : undefined;
     Object.assign(this.state, { provider, phase: this.session ? "running" : "connecting",
       auth: this.session ? this.state.auth : "unknown",
       retryId: !text && previous === provider && this.state.resumeFailed ? this.state.retryId : undefined,
       error: undefined, needsLogin: false, resumeFailed: false });
     if (previous && previous !== provider) {
-      this.append("system", "已切换至 " + providers[provider].name + "，使用各自的原生上下文。");
+      const transfer = recentConversation(this.state.messages, undefined, provider);
+      this.append("system", "已切换至 " + providers[provider].name + "，使用其独立会话。" +
+        (transfer ? "下一条普通消息将附带近期新增的问答。" : "暂无需要交接的新问答。"));
     }
-    this.promptMessage = text ? (retry ?? this.append("user", text)) : undefined;
+    // Persist the pre-dispatch state before connecting. A restart or stop at
+    // this point leaves an editable unsent message, never a completed turn.
+    this.promptMessage = text ? (retry ?? this.append("user", text, "pending", { attachments, unsentDefaults: defaults })) : undefined;
+    if (retry) {
+      retry.status = "pending";
+      if (defaults) retry.unsentDefaults = defaults;
+      this.persist(retry);
+    }
     this.requestId = this.promptMessage?.id;
     this.run(async task => {
       const session = this.session ?? await this.setup(task, provider, fresh);
       if (!text) return;
+      const choice = this.promptMessage?.unsentDefaults;
+      if (choice) await this.configureFirstTurn(session, choice, task.signal);
       const target = await this.deps.library.agentTarget(this.id);
       task.signal.throwIfAborted();
       if (target.directory !== session.target.directory || target.identity !== session.target.identity) {
         throw new AgentFailure("简历目录已变化，请在新位置重新连接。", false, true);
       }
+      if (attachments.length) {
+        // Startup and native permission dialogs may have taken a while.
+        await verifyAttachments(target.directory, attachments);
+        task.signal.throwIfAborted();
+      }
       this.state.phase = "running";
       this.publish();
       const handoff = session.handoff && !text.startsWith("/");
-      const context = handoff ? recentConversation(this.state.messages, this.requestId) : undefined;
-      const prompt = buildPrompt(text, session.guidance, this.state.toolReady, context);
+      const context = handoff ? recentConversation(this.state.messages, this.requestId,
+        session.handoff === "switch" ? provider : undefined) : undefined;
+      const prompt = buildPrompt(text, session.guidance, this.state.toolReady, context, attachments);
       if (!text.startsWith("/")) session.guidance = undefined;
       if (!session.attempted) {
         this.deps.history.markAttempted(this.id, provider, this.state.threadId);
         session.attempted = true;
       }
-      if (retry?.status === "failed") {
-        retry.status = undefined;
-        this.persist(retry);
+      if (this.promptMessage) {
+        this.promptMessage.status = "running";
+        delete this.promptMessage.unsentDefaults;
+        this.persist(this.promptMessage);
       }
       const stopReason = await session.client.prompt(session.sessionId!, prompt);
       task.signal.throwIfAborted();
-      if (handoff) {
+      if (handoff && stopReason === "end_turn") {
         this.deps.history.finishHandoff(this.id, provider, this.state.threadId);
-        session.handoff = false;
+        session.handoff = undefined;
       }
       if (stopReason !== "end_turn") {
         this.finishTools("interrupted");

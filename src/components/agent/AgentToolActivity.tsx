@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 type Status = NonNullable<AgentMessage["status"]>;
 const statuses = ["running", "failed", "denied", "interrupted", "unconfirmed"] as const;
 const labels = {
-  zh: { running: "运行中", done: "已完成", failed: "失败", denied: "已拒绝", interrupted: "已中断", unconfirmed: "未确认" },
-  en: { running: "Running", done: "Completed", failed: "Failed", denied: "Denied", interrupted: "Interrupted", unconfirmed: "Unconfirmed" },
+  zh: { pending: "等待中", running: "运行中", done: "已完成", failed: "失败", denied: "已拒绝", interrupted: "已中断", unconfirmed: "未确认" },
+  en: { pending: "Pending", running: "Running", done: "Completed", failed: "Failed", denied: "Denied", interrupted: "Interrupted", unconfirmed: "Unconfirmed" },
 };
 
 function statusColor(status: Status) {
@@ -40,7 +40,7 @@ interface Props {
 export function AgentToolActivity({ zh, tools, onInspect }: Props) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
-  const counts = { running: 0, done: 0, failed: 0, denied: 0, interrupted: 0, unconfirmed: 0 };
+  const counts = { pending: 0, running: 0, done: 0, failed: 0, denied: 0, interrupted: 0, unconfirmed: 0 };
   for (const tool of tools) counts[tool.status ?? "unconfirmed"]++;
   const Icon = counts.running ? Loader2 : Wrench;
   const language = zh ? "zh" : "en";

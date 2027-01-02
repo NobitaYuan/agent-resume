@@ -10,8 +10,8 @@ const icons: Partial<Record<CodexActivity["kind"], LucideIcon>> = {
   skill: Clover, command: SquareTerminal, mcp: Plug, files: FileText, search: Globe, other: Wrench,
 };
 const states = {
-  zh: { running: "运行中", done: "已完成", failed: "失败", denied: "已拒绝", interrupted: "已中断", unconfirmed: "未确认" },
-  en: { running: "Running", done: "Completed", failed: "Failed", denied: "Denied", interrupted: "Interrupted", unconfirmed: "Unconfirmed" },
+  zh: { pending: "等待中", running: "运行中", done: "已完成", failed: "失败", denied: "已拒绝", interrupted: "已中断", unconfirmed: "未确认" },
+  en: { pending: "Pending", running: "Running", done: "Completed", failed: "Failed", denied: "Denied", interrupted: "Interrupted", unconfirmed: "Unconfirmed" },
 };
 const focus = "rounded text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const activityList = "min-w-0 space-y-2.5 text-sm leading-6 text-foreground/[0.56] dark:text-foreground/[0.65]";

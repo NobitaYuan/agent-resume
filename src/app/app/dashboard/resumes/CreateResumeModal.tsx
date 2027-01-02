@@ -18,13 +18,23 @@ import type { ResumeData } from "@/types/resume";
 import type { ResumeTemplate } from "@/types/template";
 import { ChevronLeft, FilePlus, Sparkles, X } from "lucide-react";
 import { isDesktopApp } from "@/lib/desktop";
+import { desktopTemplateExample, type DirectoryChoice } from "@/lib/desktopResumes";
 import { DesktopLocation, useDesktopLocation } from "./DesktopLocation";
 
-interface CreateResumeModalProps {
+export interface ResumeSelection {
+    title: string;
+    templateId: string | null;
+    choice?: DirectoryChoice;
+    includeExamples?: boolean;
+}
+
+type CreateResumeModalProps = {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    onCreate: (templateId: string | null) => void;
-}
+} & (
+    | { selectOnly?: never; onSelect?: never; onCreate: (templateId: string | null) => void }
+    | { selectOnly: ResumeSelection; onSelect: (selection: ResumeSelection) => void; onCreate?: never }
+);
 
 const A4_WIDTH_PX = 793.700787;
 const A4_HEIGHT_PX = 1122.519685;
@@ -111,6 +121,7 @@ const TemplateThumbnail = ({
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [scale, setScale] = useState(0.2);
+    const locale = useLocale();
 
     useEffect(() => {
         if (!containerRef.current || template.isBlank) return;
@@ -128,7 +139,9 @@ const TemplateThumbnail = ({
         return <BlankTemplateThumbnail t={t} />;
     }
 
-    const sampleExperience = quality === "high"
+    const desktop = isDesktopApp();
+    const sample = desktop ? desktopTemplateExample(locale === "en") : initialResumeState;
+    const sampleExperience = desktop ? sample.experience : quality === "high"
         ? [
             {
                 id: "1",
@@ -142,20 +155,20 @@ const TemplateThumbnail = ({
         : [];
 
     const previewData: ResumeData = {
-        ...initialResumeState,
+        ...sample,
         id: "preview-mock",
         templateId: template.id,
         createdAt: new Date(0).toISOString(),
         updatedAt: new Date(0).toISOString(),
         globalSettings: {
-            ...initialResumeState.globalSettings,
+            ...sample.globalSettings,
             themeColor: template.colorScheme?.primary || "#000",
             sectionSpacing: template.spacing?.sectionGap || 16,
             paragraphSpacing: template.spacing?.itemGap || 8,
             pagePadding: template.spacing?.contentPadding || 32,
         },
         basic: {
-            ...initialResumeState.basic,
+            ...sample.basic,
             layout: (template.basic?.layout as any) || "left",
         },
         // Feed richer mock content in large preview.
@@ -196,16 +209,29 @@ export const CreateResumeModal = ({
     open,
     onOpenChange,
     onCreate,
+    selectOnly,
+    onSelect,
 }: CreateResumeModalProps) => {
     const t = useTranslations();
     const locale = useLocale();
     const { snapshotMap } = useTemplateSnapshots(locale);
     const [previewTarget, setPreviewTarget] = useState<TemplateOption | null>(null);
+    const [includeExamples, setIncludeExamples] = useState(false);
     const desktop = isDesktopApp();
-    const location = useDesktopLocation();
+    const location = useDesktopLocation(selectOnly);
+    const zh = locale === "zh";
+    const heading = selectOnly ? (zh ? "模板与保存位置" : "Template and save location") :
+        t("dashboard.resumes.createDialog.title");
+
+    const select = (templateId: string | null, choice = location.choice, examples = selectOnly?.includeExamples) => {
+        if (location.busy || !onSelect) return;
+        onSelect({ title: location.title.trim(), choice, templateId, includeExamples: !!templateId && !!examples });
+        onOpenChange(false);
+    };
 
     const handleCreate = (template: TemplateOption) => {
-        if (desktop) location.create(template.id);
+        if (selectOnly) select(template.id, location.choice, includeExamples);
+        else if (desktop) location.create(template.id, undefined, !template.isBlank && includeExamples);
         else {
             onCreate(template.id);
             setPreviewTarget(null);
@@ -233,13 +259,13 @@ export const CreateResumeModal = ({
                 location.canCreate ? "max-w-[1100px] h-[90vh] sm:h-[85vh] overflow-hidden" : "max-w-2xl max-h-[85vh] overflow-auto"
             )}>
                 {/* We keep an empty DialogTitle to satisfy accessibility requirements without taking up space */}
-                <DialogTitle className="sr-only">{t("dashboard.resumes.createDialog.title")}</DialogTitle>
+                <DialogTitle className="sr-only">{heading}</DialogTitle>
 
                 <div className="relative w-full h-full min-h-0 flex flex-col">
                     {/* HEADER BAR */}
                     <div className="flex-none px-8 py-6 flex items-center justify-between z-10">
                         <div className="text-3xl font-extrabold tracking-tight text-foreground flex items-center">
-                            {t("dashboard.resumes.createDialog.title")}
+                            {heading}
                         </div>
                         <button
                             type="button"
@@ -254,7 +280,21 @@ export const CreateResumeModal = ({
 
                     {desktop && (
                         <div className="px-8 pb-6">
-                            <DesktopLocation location={location} />
+                            <DesktopLocation location={location}
+                                onSelectExisting={selectOnly ? choice => select(null, choice) : undefined} />
+                            {selectOnly && location.canCreate && (
+                                <div className="mt-3 flex items-center justify-between gap-3">
+                                    <span className="text-xs text-muted-foreground">
+                                        {selectOnly.includeExamples
+                                            ? (zh ? "本次模板含排版示例，发送消息时才创建简历。" : "This template includes layout examples. The resume is created when you send.")
+                                            : (zh ? "默认仅应用模板样式，发送消息时才创建简历。" : "By default only the style is applied. The resume is created when you send.")}
+                                    </span>
+                                    <Button type="button" size="sm" disabled={location.busy}
+                                        onClick={() => select(selectOnly.templateId)}>
+                                        {zh ? "保存本次设置" : "Apply settings"}
+                                    </Button>
+                                </div>
+                            )}
                         </div>
                     )}
                     {location.canCreate && <div className="flex-1 min-h-0 relative w-full">
@@ -272,6 +312,7 @@ export const CreateResumeModal = ({
                                         layoutId={`card-container-blank`}
                                         role="button"
                                         tabIndex={0}
+                                        aria-pressed={selectOnly ? selectOnly.templateId === null : undefined}
                                         aria-disabled={location.busy}
                                         onKeyDown={event => {
                                             if (event.key === "Enter" || event.key === " ") {
@@ -280,7 +321,7 @@ export const CreateResumeModal = ({
                                             }
                                         }}
                                         onClick={() => handleCreate(BLANK_TEMPLATE)}
-                                        className="group cursor-pointer rounded-xl sm:rounded-2xl border border-gray-200/60 dark:border-border/60 shadow-sm bg-gray-50/50 dark:bg-card/50 hover:bg-white dark:hover:bg-card hover:border-primary/50 dark:hover:border-primary/50 transition-colors p-3.5 sm:p-4 flex items-center gap-4"
+                                        className="group cursor-pointer rounded-xl sm:rounded-2xl border border-gray-200/60 dark:border-border/60 shadow-sm bg-gray-50/50 dark:bg-card/50 hover:bg-white dark:hover:bg-card hover:border-primary/50 dark:hover:border-primary/50 transition-colors p-3.5 sm:p-4 flex items-center gap-4 aria-pressed:ring-1 aria-pressed:ring-foreground/40"
                                     >
                                         {/* Small visual icon area */}
                                         <motion.div
@@ -302,7 +343,8 @@ export const CreateResumeModal = ({
                                         </div>
 
                                         <div className="flex text-primary font-medium items-center text-xs sm:text-sm shrink-0">
-                                            {t("dashboard.resumes.createDialog.createNow")} <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-1 rotate-180" />
+                                            {selectOnly ? (zh ? "选择空白简历" : "Choose blank") : t("dashboard.resumes.createDialog.createNow")}
+                                            <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-1 rotate-180" />
                                         </div>
                                     </motion.div>
                                 </section>
@@ -320,16 +362,23 @@ export const CreateResumeModal = ({
                                             const templateName = t(`dashboard.templates.${template.nameKey}.name`);
 
                                             return (
-                                                <motion.div
+                                                <motion.button
                                                     key={template.id}
+                                                    type="button"
+                                                    aria-label={templateName}
+                                                    aria-pressed={selectOnly ? selectOnly.templateId === template.id : undefined}
+                                                    disabled={location.busy}
                                                     layoutId={`card-container-${template.id}`}
-                                                    onClick={() => setPreviewTarget(template)}
-                                                    className="group cursor-pointer flex flex-col"
+                                                    onClick={() => {
+                                                        setIncludeExamples(selectOnly?.templateId === template.id && !!selectOnly.includeExamples);
+                                                        setPreviewTarget(template);
+                                                    }}
+                                                    className="group flex min-w-0 cursor-pointer flex-col items-stretch rounded-2xl focus-visible:ring-2 focus-visible:ring-ring"
                                                 >
                                                     {/* The Thumbnail Card */}
                                                     <motion.div
                                                         layoutId={`card-image-${template.id}`}
-                                                        className="aspect-[210/297] rounded-2xl overflow-hidden border border-gray-200/60 dark:border-border/60 shadow-sm transition-all duration-300 group-hover:shadow-xl group-hover:border-primary/50 dark:group-hover:border-primary/50 bg-white dark:bg-card relative"
+                                                        className="aspect-[210/297] rounded-2xl overflow-hidden border border-gray-200/60 dark:border-border/60 shadow-sm transition-all duration-300 group-hover:shadow-xl group-hover:border-primary/50 dark:group-hover:border-primary/50 group-aria-pressed:ring-2 group-aria-pressed:ring-foreground/50 bg-white dark:bg-card relative"
                                                     >
                                                         <TemplateCardThumbnail
                                                             template={template}
@@ -349,7 +398,7 @@ export const CreateResumeModal = ({
                                                             {templateName}
                                                         </span>
                                                     </motion.div>
-                                                </motion.div>
+                                                </motion.button>
                                             )
                                         })}
                                     </div>
@@ -401,7 +450,7 @@ export const CreateResumeModal = ({
                                 </div>
 
                                 {/* Right: Info Sidebar */}
-                                <div className="w-full sm:w-[400px] bg-white dark:bg-popover border-l border-gray-100 dark:border-border flex flex-col h-full shadow-[-10px_0_30px_-15px_rgba(0,0,0,0.05)] relative z-10">
+                                <div className={cn("w-full sm:w-[400px] bg-white dark:bg-popover border-l border-gray-100 dark:border-border flex flex-col h-full shadow-[-10px_0_30px_-15px_rgba(0,0,0,0.05)] relative z-10", desktop && "overflow-y-auto")}>
                                     <div className="flex-1 p-10 flex flex-col justify-center">
                                         <motion.div
                                             layoutId={`card-title-${previewTarget.id || 'blank'}`}
@@ -423,13 +472,28 @@ export const CreateResumeModal = ({
                                         </p>
 
                                         <div className="space-y-4">
+                                            {desktop && !previewTarget.isBlank && (
+                                                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border p-3">
+                                                    <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary"
+                                                        aria-label={zh ? "带示例内容" : "Include sample content"}
+                                                        checked={includeExamples} disabled={location.busy}
+                                                        onChange={event => setIncludeExamples(event.target.checked)} />
+                                                    <span className="space-y-1">
+                                                        <span className="block text-sm font-medium">{zh ? "带示例内容" : "Include sample content"}</span>
+                                                        <span className="block text-xs leading-5 text-muted-foreground">
+                                                            {zh ? "预览中的虚构信息仅供排版。未勾选时只应用模板样式。" :
+                                                                "The fictional details in the preview show the layout. Leave unchecked to use only the style."}
+                                                        </span>
+                                                    </span>
+                                                </label>
+                                            )}
                                             <Button
                                                 size="lg"
                                                 disabled={location.busy}
                                                 className="w-full h-14 text-lg font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/25 transition-colors"
                                                 onClick={() => handleCreate(previewTarget)}
                                             >
-                                                {t("dashboard.resumes.createDialog.useThisTemplate")}
+                                                {selectOnly ? (zh ? "选择此模板" : "Select template") : t("dashboard.resumes.createDialog.useThisTemplate")}
                                                 <Sparkles className="w-5 h-5 ml-2 opacity-70" />
                                             </Button>
                                         </div>

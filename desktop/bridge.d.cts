@@ -8,9 +8,37 @@ export interface DesktopPdf {
 export interface DesktopBridge {
   exportPdf(payload: DesktopPdf): Promise<"saved" | "cancelled">;
   resumes: ResumeFiles;
+  materials: DesktopMaterials;
   agent: DesktopAgent;
   saveBeforeUnload(id: string, base: unknown, edited: unknown): FileRecord;
   onResumeChange(listener: (record: FileRecord) => void): () => void;
+}
+
+export interface MaterialEntry {
+  name: string;
+  path: string;
+  kind: "file" | "folder";
+}
+
+export interface StagedMaterial {
+  token: string;
+  name: string;
+  kind: MaterialEntry["kind"];
+}
+
+export interface DesktopMaterials {
+  stage(files: File[]): Promise<StagedMaterial[]>;
+  stageMarkdown(markdown: string): Promise<StagedMaterial>;
+  choose(kind: "file" | "folder" | "document"): Promise<StagedMaterial[]>;
+  release(tokens: string[]): Promise<void>;
+  place(id: string, tokens: string[]): Promise<MaterialEntry[]>;
+  list(id: string, parent: string): Promise<MaterialEntry[]>;
+  search(id: string, query: string): Promise<MaterialEntry[]>;
+  pick(id: string, parent: string, kind: MaterialEntry["kind"]): Promise<MaterialEntry[]>;
+  drop(id: string, parent: string, files: File[]): Promise<MaterialEntry[]>;
+  open(id: string, path: string): Promise<void>;
+  reveal(id: string, path: string): Promise<void>;
+  onChange(id: string, listener: () => void): () => void;
 }
 
 export type VersionSource = "created" | "opened" | "imported" | "copied" | "manual" |
@@ -42,9 +70,12 @@ export interface AgentMessage {
   id: string;
   provider?: AgentProvider;
   activity?: AgentActivity;
+  attachments?: string[];
+  /** Explicit dashboard choices survive only until the request is dispatched. */
+  unsentDefaults?: AgentDefaults;
   role: "user" | "assistant" | "tool" | "system" | "receipt";
   text: string;
-  status?: "running" | "done" | "failed" | "denied" | "interrupted" | "unconfirmed";
+  status?: "pending" | "running" | "done" | "failed" | "denied" | "interrupted" | "unconfirmed";
   toolDetail?: string;
 }
 export interface AgentPermission {
@@ -59,6 +90,12 @@ export interface AgentThread {
   updatedAt: number;
   provider: AgentProvider | null;
   phase: AgentState["phase"];
+}
+export interface AgentCommand {
+  prefix: "/" | "$";
+  name: string;
+  description: string;
+  hint?: string;
 }
 export interface AgentState {
   bindingId: string;
@@ -76,16 +113,36 @@ export interface AgentState {
   model?: string;
   models: { id: string; name: string }[];
   settings: AgentSetting[];
+  commands?: AgentCommand[];
   messages: AgentMessage[];
   permission?: AgentPermission;
 }
+export interface ExternalChat {
+  token: string;
+  title: string;
+  directory: string;
+  updatedAt: number;
+}
+export interface ExternalChats {
+  target: string;
+  chats: ExternalChat[];
+  cursor?: string;
+}
+export interface AgentDefaults {
+  model?: string;
+  options?: Record<string, string>;
+}
+export type AgentCatalog = Pick<AgentState, "model" | "models" | "settings">;
 export interface DesktopAgent {
+  catalog(provider: AgentProvider, model?: string): Promise<AgentCatalog>;
   discover(): Promise<AgentInfo[]>;
   get(id: string): Promise<AgentState>;
   newThread(id: string, provider: AgentProvider): Promise<AgentState>;
   selectThread(id: string, threadId: string): Promise<AgentState>;
+  externalChats(id: string, query: string, cursor?: string): Promise<ExternalChats>;
+  importChat(id: string, token: string): Promise<AgentState>;
   connect(id: string, provider: AgentProvider, fresh?: boolean, threadId?: string): Promise<void>;
-  send(id: string, provider: AgentProvider, text: string, threadId?: string): Promise<void>;
+  send(id: string, provider: AgentProvider, text: string, threadId?: string, attachments?: string[], defaults?: AgentDefaults): Promise<void>;
   stop(id: string, threadId?: string): Promise<void>;
   respond(id: string, permissionId: string, optionId: string | null, threadId?: string): Promise<void>;
   setModel(id: string, model: string, threadId?: string): Promise<void>;
@@ -114,6 +171,8 @@ export interface Binding {
 export interface FileRecord extends Binding {
   document: unknown;
   revision: number;
+  /** Only on a live Agent save notification. IDs match the preview's section wrappers. */
+  agentSections?: string[];
 }
 
 export interface DirectoryChoice {

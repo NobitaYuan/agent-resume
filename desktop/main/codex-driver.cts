@@ -1,6 +1,6 @@
 import { relative, toNamespacedPath } from "node:path";
-import type { AgentMessage } from "../bridge.cjs";
-import { fields, type Fields } from "./agent-protocol.cjs";
+import type { AgentCommand, AgentMessage } from "../bridge.cjs";
+import { commandName, fields, type Fields } from "./agent-protocol.cjs";
 import type { AgentDriver, DriverEvents } from "./agent-driver.cjs";
 import { AgentFailure, loginRequired, rpcFailure } from "./agent-errors.cjs";
 import { resolvedByServer, startRpc, type AdapterLaunch } from "./agent-rpc.cjs";
@@ -9,6 +9,27 @@ import { CodexSettings } from "./codex-settings.cjs";
 import { restoreCodexActivity } from "./codex-history.cjs";
 
 type Rpc = ReturnType<typeof startRpc>;
+
+// Skill metadata can contain local paths, icons and plugin details. The
+// composer only needs a native trigger and its human-readable description.
+function skillCommands(cwd: string, data: unknown, disabledPlugins: Set<string>) {
+  const commands = new Map<string, AgentCommand>();
+  for (const entry of Array.isArray(data) ? data : []) {
+    if (!fields(entry) || typeof entry.cwd !== "string" || !entry.cwd ||
+        relative(toNamespacedPath(cwd), toNamespacedPath(entry.cwd)) || !Array.isArray(entry.skills)) continue;
+    for (const item of entry.skills) {
+      if (!fields(item) || item.enabled !== true ||
+          (typeof item.pluginId === "string" && disabledPlugins.has(item.pluginId))) continue;
+      const name = commandName(item.name, "$");
+      if (!name || commands.has(name)) continue;
+      const ui = fields(item.interface) ? item.interface : {};
+      const description = [ui.shortDescription, item.shortDescription, item.description]
+        .find((value): value is string => typeof value === "string" && !!value.trim());
+      commands.set(name, { prefix: "$", name, description: description ?? "" });
+    }
+  }
+  return [...commands.values()];
+}
 
 async function catalog(rpc: Rpc) {
   const models: Fields[] = [];
@@ -34,7 +55,7 @@ async function policy(rpc: Rpc): Promise<Fields> {
   return { allowedSandboxModes: [], featureRequirements: { fast_mode: false, ultrafast_mode: false } };
 }
 
-async function handshake(rpc: Rpc, timeout?: number) {
+export async function handshake(rpc: Rpc, timeout?: number) {
   await rpc.call("initialize", {
     clientInfo: { name: "AgentResume", version: "0.1.0" },
     capabilities: { experimentalApi: true },
@@ -184,8 +205,24 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
   let settings: CodexSettings | undefined;
   let threadId: string | undefined;
   let active: CodexTurn | undefined;
+  const disabledPlugins = new Set<string>();
+  let skillsRevision = 0;
+  async function refreshSkills(id: string) {
+    // Discovery is optional and never blocks thread setup or a prompt. A
+    // delayed reply cannot overwrite a newer skills/changed notification.
+    const revision = ++skillsRevision;
+    const result = await rpc.call("skills/list", { cwds: [cwd] }, 6000).catch(() => undefined);
+    if (threadId === id && skillsRevision === revision) {
+      events.update(id, { type: "commands", commands: skillCommands(cwd, result?.data, disabledPlugins) });
+    }
+  }
   const rpc = startRpc("codex", launch, cwd, {
     notification(method, params) {
+      if (method === "skills/changed" && threadId) {
+        events.update(threadId, { type: "commands", commands: [] });
+        void refreshSkills(threadId);
+        return;
+      }
       if (method === "thread/closed" && threadId && params.threadId === threadId) {
         rpc.close(new AgentFailure("Codex 已关闭当前线程，请重新连接。"));
         return;
@@ -204,7 +241,7 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
   });
 
   return {
-    async open({ mcp, instructions, sessionId, history }) {
+    async open({ mcp, instructions, sessionId, history, catalogOnly }) {
       runtime ??= await initialize(rpc, cwd, events);
       if (mcp && runtime.servers.has(mcp.name)) throw new AgentFailure("内置简历工具与本机 MCP 服务重名，请检查配置。");
       // A dotted override adds just this binding. Replacing mcp_servers would
@@ -218,7 +255,7 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
       const params = { cwd, config, developerInstructions: [runtime.instructions, instructions].filter(Boolean).join("\n\n") };
       const result = sessionId
         ? await rpc.call("thread/resume", { ...params, threadId: sessionId, excludeTurns: true })
-        : await rpc.call("thread/start", params);
+        : await rpc.call("thread/start", catalogOnly ? { ...params, ephemeral: true } : params);
       const thread = fields(result.thread) ? result.thread : {};
       const id = thread.id;
       if (!id || typeof id !== "string" || (sessionId && id !== sessionId)) {
@@ -234,8 +271,16 @@ export function createCodexDriver(launch: AdapterLaunch, cwd: string, events: Dr
       if (status === "systemError" || thread.canAcceptDirectInput === false) {
         throw new AgentFailure("Codex 线程当前无法接收消息，请稍后重新连接。", false, !!sessionId);
       }
-      threadId = id;
       settings = new CodexSettings(result, runtime.models, runtime.requirements);
+      // A model lookup has no project or user turn. Leave it out of native
+      // history and don't subscribe it to skills from the temporary directory.
+      if (catalogOnly) return { sessionId: id, options: settings.options };
+      threadId = id;
+      disabledPlugins.clear();
+      if (Array.isArray(result.disabledPluginIds)) {
+        for (const plugin of result.disabledPluginIds) if (typeof plugin === "string") disabledPlugins.add(plugin);
+      }
+      void refreshSkills(id);
       const recovered = sessionId ? await loadActivity(rpc, id, history) : undefined;
       return { sessionId: id, options: settings.options, recovered };
     },

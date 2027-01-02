@@ -8,7 +8,10 @@ import providers from "../../../desktop/main/agent-providers.json";
 import { AgentRecovery } from "./AgentRecovery";
 import { accelerated, OptionMenu, ReasoningOptions, selectedLabel, SpeedOptions } from "./SessionOptions";
 
-type Props = { chat: DesktopChat; zh: boolean; disabled: boolean };
+type PickerChat = Pick<DesktopChat, "agents" | "provider" | "error" | "select" | "setModel" | "setOption" | "connect"> & Partial<Pick<DesktopChat, "send" | "lastRequest">> & {
+  state?: Pick<NonNullable<DesktopChat["state"]>, "provider" | "settings" | "models" | "model" | "phase" | "error" | "resumeFailed">;
+};
+type Props = { chat: PickerChat; zh: boolean; disabled: boolean; onOpenChange?: (open: boolean) => void };
 const sources = Object.keys(providers) as AgentProvider[];
 const favoritesKey = "agentresume:model-favorites";
 
@@ -85,8 +88,12 @@ function ModelList({ chat, zh, disabled }: Props) {
   );
 }
 
-export function AgentModelPicker({ chat, zh, disabled }: Props) {
-  const [open, setOpen] = useState(false);
+export function AgentModelPicker({ chat, zh, disabled, onOpenChange }: Props) {
+  const [open, setPickerOpen] = useState(false);
+  const setOpen = (next: boolean) => {
+    setPickerOpen(next);
+    onOpenChange?.(next);
+  };
   const dialog = useRef<HTMLDivElement>(null);
   const { provider, state, agents } = chat;
   const current = state?.provider === provider ? state : undefined;
@@ -160,10 +167,10 @@ export function AgentModelPicker({ chat, zh, disabled }: Props) {
                 </div>
               )}
             </>
-          ) : current?.resumeFailed ? (
+          ) : current?.resumeFailed && chat.send ? (
             <div className="flex flex-1 flex-col justify-center gap-3 overflow-y-auto px-6 py-4">
               <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>
-              <AgentRecovery chat={chat} zh={zh} disabled={disabled || !info?.available} />
+              <AgentRecovery chat={{ send: chat.send, connect: chat.connect, lastRequest: chat.lastRequest }} zh={zh} disabled={disabled || !info?.available} />
             </div>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-sm">

@@ -8,6 +8,52 @@ build. The suite uses temporary resume folders, simulated Codex App Server
 and ACP peers, and the real MCP transport. The panel receives synthetic IPC
 events. No signed-in account is required.
 
+The desktop command collects `tests/desktop*.test.mjs` and
+`tests/desktop*.e2e.mjs`. Keep live tests outside those patterns. The
+[shared launcher](fixtures/desktop-project.mjs) normalizes the project path
+for Windows and waits for the editor before replacing IPC handlers. Use
+Node.js 22.22 or the version recorded in the current desktop test report.
+
+For focused runs after a desktop build, use the same temporary profiles
+as the full suite. To exercise the Windows package, set the environment
+variable below. Omit it for the development build.
+
+```powershell
+node scripts/package-desktop.mjs --preview=p6-verified
+$env:AGENTRESUME_TEST_EXE = (Resolve-Path 'build/release-p6-verified/win-unpacked/AgentResume.exe').Path
+pnpm desktop:verify
+node --test tests/desktop-first-turn.e2e.mjs tests/desktop-import-ui.e2e.mjs
+node --test tests/desktop-document-reader.e2e.mjs
+node --test tests/desktop-agent-attachments.test.mjs tests/desktop-recovery.test.mjs
+```
+
+The [PDF test](desktop-document-reader.e2e.mjs) checks the packaged worker,
+Chinese text, a rasterized page, and an image returned through the MCP
+transport to an offline ACP peer. It cannot measure OCR or model quality.
+The [recovery tests](desktop-recovery.test.mjs) inject file errors and
+interrupt a child process before and after file replacement. See the
+[Windows verification notes](../docs/research/desktop-p4-p6.md) for the
+coverage of materials, import, preview feedback and conversation recovery.
+
+`pnpm desktop:verify` also compares the bundled `resources/client-licenses.json`
+against Vite's desktop client inventory. A matching file can still contain
+incomplete entries. The command reports the number without a license
+identifier or text. Check these separately before distribution.
+
+On Windows with both CLIs installed, `node --test tests/desktop-agent-signed-out.mjs`
+checks the dashboard's model lookup with empty temporary CLI profiles. Set
+`AGENTRESUME_TEST_EXE` as above to select the bundled Claude adapter.
+The check does not send a prompt or start an interactive login. It runs
+separately from the offline suite because it requires installed CLIs.
+
+To rehearse an upgrade, set `AGENTRESUME_OLD_EXE` to the previous P3
+package and `AGENTRESUME_TEST_EXE` to the current package. Run
+`pnpm test:desktop-upgrade`. The [upgrade test](desktop-upgrade.mjs) creates a
+temporary P3 profile, snapshots its database, opens it twice in the new app
+and uses a separate restored database for rollback. Both executables must be
+trusted local builds. Nothing is installed. The test does not open a live
+Agent session or modify an existing app profile.
+
 The [Codex session tests](desktop-codex.test.mjs) cover native thread recovery
 with existing ACP-era IDs, concurrent chats, approvals, cancellation and late
 writes. The [event tests](desktop-codex-events.test.mjs) check streamed output,

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Bot } from "lucide-react";
+import { AgentSettings } from "./AgentSettings";
 import {
   IconResumes,
   IconTemplates,
@@ -45,6 +46,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
   const t = useTranslations("dashboard");
   const locale = useLocale();
   const desktop = isDesktopApp();
+  const agentSettings = locale === "zh" ? "Agent 设置" : "Agent settings";
   const sidebarItems: MenuItem[] = [
     {
       title: t("sidebar.resumes"),
@@ -190,6 +192,18 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
                       </TooltipProvider>
                     );
                   })}
+                  {desktop && (
+                    <SidebarMenuItem>
+                      <AgentSettings>
+                        <SidebarMenuButton asChild className="mb-1 h-12 gap-3 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground [&>svg]:size-5">
+                          <button type="button" aria-label={agentSettings} title={open ? undefined : agentSettings}>
+                            <Bot strokeWidth={1.75} />
+                            {open && <span className="truncate text-sm">{agentSettings}</span>}
+                          </button>
+                        </SidebarMenuButton>
+                      </AgentSettings>
+                    </SidebarMenuItem>
+                  )}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
-import { access, mkdir, realpath } from "node:fs/promises";
+import { access, mkdir, realpath, rmdir } from "node:fs/promises";
 import { constants, watch, type FSWatcher } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import type { Binding, DefaultLocation, FileRecord, NameChoice, NamePrompt, VersionSource } from "../bridge.cjs";
 import { applyAgentEdit } from "./agent-edit.cjs";
+import { applyAgentImport } from "./agent-import.cjs";
 import { Catalog, type Link } from "./catalog.cjs";
 import { changedSections, mergeEdit, sameDocument, type NativeDocument } from "./document.cjs";
 import { checkedDocument, copyMaterials, errorText, FileProblem, fileStamp, type Folder, identify,
@@ -25,6 +27,23 @@ export type AgentTarget = Folder & { bindingId: string };
 
 const now = () => new Date().toISOString();
 const titleKey = (title: string) => title.trim().normalize("NFC").toLowerCase();
+
+// The history/receipt keys name document fields. The preview instead needs the
+// IDs of visible sections, including the individual changed custom collections.
+function previewSections(before: NativeDocument, after: NativeDocument, changed: string[]) {
+  type Section = { id: string; enabled: boolean; title: string; icon: string };
+  const previous = new Map((before.menuSections as Section[]).map(section => [section.id, section]));
+  const oldCustom = before.customData as Record<string, unknown>;
+  const newCustom = after.customData as Record<string, unknown>;
+  return (after.menuSections as Section[]).filter(({ id, enabled, title, icon }) => {
+    if (!enabled) return false;
+    const old = previous.get(id);
+    if (!old?.enabled || old.title !== title || old.icon !== icon) return true;
+    if (id.startsWith("custom")) return changed.includes("customData") && !isDeepStrictEqual(oldCustom[id], newCustom[id]);
+    const field = id === "skills" ? "skillContent" : id === "selfEvaluation" ? "selfEvaluationContent" : id;
+    return changed.includes(field);
+  }).map(section => section.id);
+}
 
 // A choice ends the operation without writing anything. A retry must repeat
 // all checks because the user may leave the prompt open while the disk changes.
@@ -315,8 +334,18 @@ export class ResumeLibrary {
     if (existing?.attached || await fileStamp(official(folder))) {
       throw new FileProblem("该目录已有简历或关联，请打开已有简历或改选保存位置。");
     }
-    if (materials) await copyMaterials(materials, folder);
-    await writeDocument(official(folder), document, null, folder);
+    try {
+      if (materials) await copyMaterials(materials, folder);
+      await writeDocument(official(folder), document, null, folder);
+    } catch (error) {
+      // Don't leave a name collision after a failed first save. A replaced
+      // directory or one containing even a single file must remain untouched.
+      try {
+        await verifyFolder(folder);
+        await rmdir(folder.directory);
+      } catch { /* Keep the original write error. */ }
+      throw error;
+    }
     if (existing) this.catalog.releaseDetachedPath(existing.bindingId);
     return this.register(folder, document, source, undefined, legacyId, true);
   }
@@ -489,7 +518,8 @@ export class ResumeLibrary {
     });
   }
 
-  agentCommit({ bindingId, directory, identity }: AgentTarget, input: unknown, signal: AbortSignal) {
+  agentCommit({ bindingId, directory, identity }: AgentTarget, input: unknown, signal: AbortSignal,
+              tool: "commit-resume" | "import-resume" = "commit-resume") {
     return this.serial(bindingId, async () => {
       signal.throwIfAborted();
       if (this.closed) throw new FileProblem("简历服务已关闭。");
@@ -503,14 +533,14 @@ export class ResumeLibrary {
       signal.throwIfAborted();
       const latest = this.ensureValid(entry);
       let next: NativeDocument;
-      try { next = applyAgentEdit(latest, input); }
+      try { next = tool === "import-resume" ? applyAgentImport(latest, input) : applyAgentEdit(latest, input); }
       catch (error) {
         throw new FileProblem((error as Error).message + "。请核对最新的 resume.json 和工具参数后重试。");
       }
       const changed = changedSections(latest, next);
       if (!changed.length) return { changedSections: changed, historySaved: true, changed: false };
       const saved = await this.commit(entry, next, "agent", entry.stamp!, undefined, signal);
-      if (!this.closed) this.notify(saved);
+      if (!this.closed) this.notify({ ...saved, agentSections: previewSections(latest, next, changed) });
       return { changedSections: changed, historySaved: saved.status === "ok", changed: true };
     });
   }
@@ -533,6 +563,20 @@ export class ResumeLibrary {
     const folder = this.entry(id).link;
     await verifyFolder(folder);
     return folder.directory;
+  }
+
+  // A picker can stay open while the binding moves. Queue the actual copy
+  // alongside rename/remove and verify the original folder when it starts.
+  withMaterialFolder<T>(id: string, operation: (directory: string) => Promise<T>) {
+    const { directory, identity } = this.entry(id).link;
+    return this.serial(id, async () => {
+      const current = this.entry(id).link;
+      if (current.directory !== directory || current.identity !== identity) {
+        throw new FileProblem("简历目录已变化，请重新选择素材。");
+      }
+      await verifyFolder(current);
+      return operation(directory);
+    });
   }
 
   exportJson(id: string, destination: string) {

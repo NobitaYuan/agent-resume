@@ -1,6 +1,6 @@
-import type { AgentPermission, AgentSetting } from "../bridge.cjs";
+import type { AgentCommand, AgentPermission, AgentSetting } from "../bridge.cjs";
 import { decodeTool } from "./agent-tools.cjs";
-import { fields, approvalDetail, type AgentUpdate, type Fields } from "./agent-protocol.cjs";
+import { fields, approvalDetail, commandName, type AgentUpdate, type Fields } from "./agent-protocol.cjs";
 
 const items = (input: unknown): Fields[] => Array.isArray(input) ? input.filter(fields) : [];
 const string = (value: unknown) => typeof value === "string" ? value : undefined;
@@ -110,9 +110,23 @@ export function settingRequest(sessionId: string, options: SessionOptions, confi
   return { method: "session/set_config_option", params };
 }
 
+function availableCommands(input: unknown) {
+  const commands = new Map<string, AgentCommand>();
+  for (const item of items(input)) {
+    const name = commandName(item.name, "/");
+    if (!name || commands.has(name)) continue;
+    const hint = fields(item.input) && string(item.input.hint);
+    commands.set(name, { prefix: "/", name, description: string(item.description) ?? "", ...(hint && { hint }) });
+  }
+  return [...commands.values()];
+}
+
 export function decodeUpdate(update: unknown): AgentUpdate<SessionOptions> | undefined {
   if (!fields(update)) return;
   switch (update.sessionUpdate) {
+    case "available_commands_update":
+      if (Array.isArray(update.availableCommands)) return { type: "commands", commands: availableCommands(update.availableCommands) };
+      return;
     case "config_option_update":
       if (Array.isArray(update.configOptions)) return { type: "configuration", options: sessionOptions(update) };
       return;

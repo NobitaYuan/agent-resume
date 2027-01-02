@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "@/i18n/compat/client";
 import { motion } from "framer-motion";
 import { useRouter } from "@/lib/navigation";
 import { isDesktopApp } from "@/lib/desktop";
+import { desktopGallery, desktopCardGrid, webCardGrid } from "../gallery";
 import { DesktopLocation, useDesktopLocation } from "../resumes/DesktopLocation";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TEMPLATES } from "@/config";
@@ -163,7 +164,7 @@ const TemplateCardItem = ({
         </CardContent>
 
         <CardFooter className="pt-2 pb-2 px-2 bg-white dark:bg-background border-t border-gray-100 dark:border-border z-10">
-          <div className="grid grid-cols-2 gap-2 w-full">
+          <div className="grid w-full grid-cols-[1fr_minmax(max-content,1fr)] gap-2">
             <motion.div
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
@@ -171,7 +172,7 @@ const TemplateCardItem = ({
             >
               <Button
                 variant="outline"
-                className="w-full text-sm hover:bg-gray-100 dark:border-primary/50 dark:hover:bg-primary/10"
+                className="w-full px-1.5 text-sm hover:bg-gray-100 dark:border-primary/50 dark:hover:bg-primary/10"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -188,7 +189,7 @@ const TemplateCardItem = ({
               transition={{ type: "spring", stiffness: 400, damping: 17 }}
             >
               <Button
-                className="w-full text-sm"
+                className="w-full px-1.5 text-sm"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -206,6 +207,7 @@ const TemplateCardItem = ({
 };
 
 const TemplatesPage = () => {
+  const desktop = isDesktopApp();
   const t = useTranslations("dashboard.templates");
   const locale = useLocale();
   const router = useRouter();
@@ -254,7 +256,7 @@ const TemplatesPage = () => {
     const template = DEFAULT_TEMPLATES.find((entry) => entry.id === templateId);
     if (!template) return;
 
-    if (isDesktopApp()) {
+    if (desktop) {
       // Keep the selected color even while the gallery cycles behind the dialog.
       setPendingTemplate({ id: templateId, color: selectedColor });
       return;
@@ -283,8 +285,8 @@ const TemplatesPage = () => {
   };
 
   return (
-    <ScrollArea className="h-[calc(100vh-2rem)] w-full">
-      <div className="w-full max-w-[1600px] mx-auto py-8 px-4 sm:px-6">
+    <ScrollArea className={desktop ? "h-full w-full" : "h-[calc(100vh-2rem)] w-full"}>
+      <div className={desktop ? desktopGallery : "w-full max-w-[1600px] mx-auto py-8 px-4 sm:px-6"}>
         <div className="flex flex-col space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <h2 className="text-3xl font-bold tracking-tight">{t("title")}</h2>
@@ -320,7 +322,7 @@ const TemplatesPage = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
+          <div className={desktop ? desktopCardGrid : webCardGrid}>
             {DEFAULT_TEMPLATES.map((template, index) => {
               const templateKey = getTemplateKey(template.id);
               return (

@@ -8,6 +8,7 @@ import { safeName } from "./folder-name.cjs";
 import { NameRequired, ResumeLibrary } from "./library.cjs";
 import { isAppPage } from "./paths.cjs";
 import { registerAgents } from "./agent-ipc.cjs";
+import { registerMaterials } from "./material-ipc.cjs";
 
 export async function registerResumeFiles(getWindow: () => BrowserWindow | undefined, origin: string) {
   let beforeDirectoryChange: ReturnType<typeof registerAgents>;
@@ -29,7 +30,12 @@ export async function registerResumeFiles(getWindow: () => BrowserWindow | undef
       await shell.trashItem(directory);
     }, id => beforeDirectoryChange(id));
   await library.start();
-  beforeDirectoryChange = registerAgents(library, getWindow, origin);
+  const disconnect = registerAgents(library, getWindow, origin);
+  const releaseWatch = registerMaterials(library, getWindow, origin);
+  beforeDirectoryChange = id => {
+    releaseWatch(id);
+    return disconnect(id);
+  };
   app.once("will-quit", () => library.close());
 
   // Only a native dialog can grant a directory. The renderer cannot supply a path.

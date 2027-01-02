@@ -217,6 +217,33 @@ test("an adapter that ends the ACP turn before its MCP reply cannot publish an o
   assert.ok(!session.state.messages.some(message => message.role === "receipt"));
 });
 
+test("ACP commands arriving before new/load are scoped to the session and replace the previous list", async t => {
+  const { threads } = await setup(t, { TEST_COMMANDS: "1" });
+  const workspace = threads();
+  const session = workspace.session();
+  const first = session.state.threadId;
+  session.start("claude");
+  await phase(session, "ready");
+  const expected = [{ prefix: "/", name: "project:review", description: "检查项目", hint: "项目名" }];
+  assert.deepEqual(workspace.state.commands, expected);
+  assert.equal(workspace.create("claude").commands, undefined);
+  assert.deepEqual(workspace.select(first).commands, expected);
+  session.start("claude", "清空档位");
+  await phase(session, "ready");
+  assert.deepEqual(session.state.commands, expected, "config updates do not replace commands");
+  session.start("claude", "/project:review 保留格式");
+  await phase(session, "ready");
+  assert.deepEqual(session.state.commands, []);
+  assert.equal(session.state.messages.at(-1).text, "原生命令已收到");
+  session.stop();
+  assert.equal(session.state.commands, undefined);
+  session.start("claude");
+  await phase(session, "ready");
+  assert.deepEqual(session.state.commands, [{ prefix: "/", name: "restored", description: "恢复后的命令" }]);
+  session.stop();
+  assert.equal(session.state.commands, undefined);
+});
+
 test("missing MCP still permits discussion and native slash commands, login errors are safe to retry", async t => {
   const { connect, dir, record, library } = await setup(t);
   const session = connect(record, join(dir, "missing-mcp.cjs"));
@@ -561,6 +588,135 @@ test("a missing native session is replaced automatically only before its first p
   assert.match(session.state.error, /找不到/);
   assert.deepEqual(native(), active);
   assert.deepEqual(session.state.messages, saved);
+});
+
+test("a provider switch survives connect-only, restart and slash commands, returning only the missed exchanges", async t => {
+  const flags = { TEST_DISTINCT_SESSIONS: "1" };
+  const { connect, history, record, library } = await setup(t, flags);
+  const id = record.bindingId;
+  const native = provider => history.native(id, provider);
+  const first = connect();
+  first.start("codex", "初始问题");
+  await phase(first, "ready");
+  const codex = native("codex").sessionId;
+  const expected = ["初始问题", "新建可提交"];
+  flags.TEST_PROMPT_MARKERS = JSON.stringify([
+    ...expected, "另一条会话", "切换记录", "已切换至", "/help", "帮助命令回复", "乙的新问题", "乙的追问",
+  ]);
+  const other = history.create(id, "codex");
+  history.write(id, "codex", { id: "foreign-input", role: "user", text: "另一条会话" }, other);
+  history.write(id, "codex", { id: "foreign-answer", role: "assistant", text: "另一条会话" }, other);
+  history.select(id, first.state.threadId);
+  first.start("claude");
+  await phase(first, "ready");
+  const claude = native("claude").sessionId;
+  assert.notEqual(codex, claude);
+  assert.equal(native("claude").handoff, "switch");
+  assert.equal(native("claude").attempted, false);
+  assert.match(first.state.messages.at(-1).text, /已切换至 Claude Code.*近期/);
+  await first.close();
+
+  const resumed = connect();
+  resumed.start("claude", "/help");
+  await phase(resumed, "ready");
+  assert.equal(resumed.state.messages.at(-1).text, "帮助命令回复");
+  assert.equal(native("claude").handoff, "switch");
+  resumed.start("claude", "乙的新问题");
+  await phase(resumed, "ready");
+  assert.deepEqual(JSON.parse(resumed.state.messages.at(-1).text), expected);
+  assert.equal(native("claude").handoff, undefined);
+  resumed.start("claude", "乙的追问");
+  await phase(resumed, "ready");
+  assert.deepEqual(JSON.parse(resumed.state.messages.at(-1).text), []);
+
+  // The peer echoes markers in its replies. Use only exact user JSON
+  // lines to distinguish a repeated old question from a quoted response.
+  const questions = ["初始问题", "乙的新问题", "乙的追问"].map(text => JSON.stringify({ role: "user", text }));
+  flags.TEST_PROMPT_MARKERS = JSON.stringify(questions);
+  resumed.start("codex");
+  await phase(resumed, "ready");
+  assert.equal(native("codex").sessionId, codex);
+  assert.equal(native("codex").handoff, "switch");
+  await resumed.close();
+  const again = connect();
+  again.start("codex", "甲的新问题");
+  await phase(again, "ready");
+  assert.deepEqual(JSON.parse(again.state.messages.at(-1).text), questions.slice(1));
+  assert.equal(native("codex").handoff, undefined);
+  again.start("claude");
+  await phase(again, "ready");
+  assert.equal(native("claude").sessionId, claude);
+  again.start("codex");
+  await phase(again, "ready");
+  assert.equal(native("codex").handoff, undefined, "switching back without a new exchange sends nothing");
+  assert.match(again.state.messages.at(-1).text, /暂无/);
+  assert.deepEqual(history.load(id).messages, again.state.messages);
+  assert.equal(library.versions(id).length, 1);
+});
+
+test("an interrupted reply and its approval stay visible locally but never enter another provider's prompt", async t => {
+  const flags = { TEST_DISTINCT_SESSIONS: "1" };
+  const { connect, history, record } = await setup(t, flags);
+  const chat = connect();
+  chat.start("codex", "早先问题");
+  await phase(chat, "ready");
+  chat.start("codex", "修改项目");
+  await phase(chat, "permission");
+  assert.throws(() => chat.start("claude", "稍后切换"), /停止/);
+  const approval = chat.state.permission.id;
+  chat.stop();
+  const stored = history.load(record.bindingId).messages;
+  assert.equal(stored.find(item => item.text === "修改项目").status, "interrupted");
+  assert.ok(stored.some(item => item.text === "开始处理"));
+  flags.TEST_PROMPT_MARKERS = JSON.stringify(["早先问题", "修改项目", "开始处理", "说明.md", approval, "已停止"]);
+  chat.start("claude", "允许继续讨论");
+  await phase(chat, "ready");
+  assert.deepEqual(JSON.parse(chat.state.messages.at(-1).text), ["早先问题"]);
+  assert.equal(chat.state.permission, undefined);
+  assert.throws(() => chat.respond(approval, "yes"), /失效/);
+});
+
+test("failed switch and failed restore keep the native binding and do not replay a request or separator", async t => {
+  const flags = { TEST_DISTINCT_SESSIONS: "1" };
+  const { connect, history, record } = await setup(t, flags);
+  const id = record.bindingId;
+  let chat = connect();
+  chat.start("codex", "甲方提问");
+  await phase(chat, "ready");
+  const original = history.native(id, "codex");
+  flags.TEST_INITIAL_AUTH = "unauthenticated";
+  chat.start("claude", "乙方提问");
+  await phase(chat, "error");
+  assert.equal(history.native(id, "claude"), undefined);
+  const pending = chat.state.retryId;
+  await chat.close();
+  chat = connect();
+  assert.equal(chat.state.messages.at(-1).status, "failed");
+  delete flags.TEST_INITIAL_AUTH;
+  flags.TEST_PROMPT_MARKERS = JSON.stringify(["甲方提问", "乙方提问"]);
+  chat.start("claude", "乙方提问");
+  await phase(chat, "ready");
+  assert.deepEqual(JSON.parse(chat.state.messages.at(-1).text), ["甲方提问"]);
+  assert.equal(chat.state.messages.at(-2).id, pending);
+  flags.TEST_LOAD_ERROR = "missing";
+  chat.start("codex", "恢复后的追问");
+  await phase(chat, "error");
+  assert.equal(chat.state.resumeFailed, true);
+  const retry = chat.state.retryId;
+  assert.deepEqual(history.native(id, "codex"), original);
+  flags.TEST_PROMPT_MARKERS = JSON.stringify(["乙方提问", "恢复后的追问"]);
+  delete flags.TEST_LOAD_ERROR;
+  chat.start("codex");
+  await phase(chat, "ready");
+  assert.equal(history.native(id, "codex").handoff, "switch");
+  chat.start("codex", "恢复后的追问");
+  await phase(chat, "ready");
+  assert.deepEqual(JSON.parse(chat.state.messages.at(-1).text), ["乙方提问"]);
+  assert.equal(history.native(id, "codex").sessionId, original.sessionId);
+  const { messages } = history.load(id);
+  assert.equal(messages.at(-2).id, retry);
+  assert.equal(messages.filter(item => item.role === "system").length, 2);
+  assert.equal(messages.filter(item => item.role === "user").length, 3);
 });
 
 test("explicit fresh context carries only conversation text once, on the next non-command prompt", async t => {

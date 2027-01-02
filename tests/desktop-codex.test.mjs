@@ -74,6 +74,29 @@ async function setup(t) {
   return { db, record, library, history, open, interrupt, snapshots, launches, env };
 }
 
+test("Codex lists only current enabled skills, refreshes on invalidation and tolerates older servers", async t => {
+  const { open, env } = await setup(t);
+  env.TEST_SKILLS = "1";
+  const session = open().session();
+  session.start("codex");
+  await phase(session, "ready");
+  await until(() => session.state.commands !== undefined, () => "missing skills/list response");
+  assert.deepEqual(session.state.commands, [{ prefix: "$", name: "project-analysis", description: "项目分析" }]);
+  session.start("codex", "$project-analysis 分析");
+  await phase(session, "ready");
+  assert.equal(session.state.messages.at(-1).text, "技能已更新");
+  await until(() => session.state.commands?.[0]?.name === "new-skill", () => "missing skills/changed refresh");
+  assert.deepEqual(session.state.commands, [{ prefix: "$", name: "new-skill", description: "更新" }]);
+  session.stop();
+  assert.equal(session.state.commands, undefined);
+  delete env.TEST_SKILLS;
+  session.start("codex", "旧版继续讨论");
+  await phase(session, "ready");
+  await until(() => session.state.commands !== undefined, () => "unsupported discovery did not settle");
+  assert.deepEqual(session.state.commands, []);
+  assert.equal(session.state.messages.at(-1).text, "恢复会话");
+});
+
 async function legacyActivity(t) {
   const context = await setup(t);
   const { db, env, open, history, record } = context;

@@ -11,6 +11,7 @@ import { normalizeFontFamily } from "@/utils/fonts";
 import { getPageContentHeight, RESUME_LAYOUT_CSS } from "@/utils/resumeLayout";
 import ResumeTemplateComponent from "../templates";
 import { DesktopPreviewToolbar } from "./DesktopPreviewToolbar";
+import { useAgentPreviewFeedback } from "./useAgentPreviewFeedback";
 
 interface PreviewPanelProps {
   sidePanelCollapsed: boolean;
@@ -107,6 +108,7 @@ const PreviewPanel = React.forwardRef<HTMLDivElement, PreviewPanelProps>(
     }, [desktop, activeResume?.id]);
     const internalResumeContentRef = useRef<HTMLDivElement>(null);
     const resumeContentRef = (ref as React.MutableRefObject<HTMLDivElement>) || internalResumeContentRef;
+    useAgentPreviewFeedback(desktop ? activeResume?.id : undefined, resumeContentRef);
     const pagePadding = activeResume?.globalSettings?.pagePadding || 0;
     const autoOnePageEnabled = activeResume?.globalSettings?.autoOnePage || false;
 
@@ -188,7 +190,7 @@ const PreviewPanel = React.forwardRef<HTMLDivElement, PreviewPanelProps>(
               }}
               className="relative"
             >
-              <style jsx global>{`
+              <style>{`
               .grammar-error {
                 cursor: help;
                 border-bottom: 2px dashed;

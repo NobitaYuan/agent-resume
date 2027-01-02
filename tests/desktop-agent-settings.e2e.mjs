@@ -3,10 +3,8 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { _electron as electron } from "playwright";
+import { launchDesktop, project } from "./fixtures/desktop-project.mjs";
 
-const project = fileURLToPath(new URL("../", import.meta.url));
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const setting = (id, name, kind, value, choices) => ({
   id, name, kind, value, choices: choices.map(([id, name]) => ({ id, name })),
@@ -159,7 +157,7 @@ test("Agent settings follow the current model and provider without losing the dr
     if (/^(HOME|USERPROFILE|AGENTRESUME_DEV_ORIGIN|ELECTRON_RUN_AS_NODE|CODEX_.+|CLAUDE_.+)$/i.test(key)) delete env[key];
   }
   const executablePath = process.env.AGENTRESUME_TEST_EXE;
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath, env: { ...env, HOME: home, USERPROFILE: home },
     args: [...(executablePath ? [] : [project]), "--user-data-dir=" + profile, "--disable-renderer-backgrounding"],
   });

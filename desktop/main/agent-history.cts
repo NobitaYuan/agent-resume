@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentActivity, AgentMessage, AgentProvider, AgentThread } from "../bridge.cjs";
+import type { AgentActivity, AgentDefaults, AgentMessage, AgentProvider, AgentThread } from "../bridge.cjs";
 import { FileProblem } from "./files.cjs";
 import { readCodexActivity } from "./codex-activity.cjs";
 
 type ThreadInfo = Omit<AgentThread, "phase">;
+
+// Version 1 of the flag meant "continue from local history" after an
+// explicit reset. A resumed provider only needs the turns it missed.
+const handoffs = { fresh: 1, switch: 2 } as const;
+export type Handoff = keyof typeof handoffs;
+
+function pendingHandoff(value: unknown): Handoff | undefined {
+  if (value === handoffs.fresh) return "fresh";
+  if (value === handoffs.switch) return "switch";
+}
 
 // Older rows have no activity. A malformed optional label must not prevent
 // opening the conversation, or leak arbitrary JSON fields over IPC.
@@ -13,6 +23,25 @@ function readActivity(raw: unknown, provider: AgentProvider): AgentActivity | un
   try {
     if (provider === "codex") return readCodexActivity(JSON.parse(raw));
   } catch { return; }
+}
+
+function readAttachments(raw: unknown): string[] | undefined {
+  if (typeof raw !== "string") return;
+  try {
+    const paths: unknown = JSON.parse(raw);
+    if (Array.isArray(paths) && paths.length && paths.every(path => typeof path === "string" && path)) return paths;
+  } catch { /* A bad optional field must not break the transcript. */ }
+}
+
+function readUnsentDefaults(raw: unknown): AgentDefaults | undefined {
+  if (typeof raw !== "string") return;
+  try {
+    const { model, options } = JSON.parse(raw);
+    if (model !== undefined && typeof model !== "string") return;
+    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options) ||
+        !Object.values(options).every(value => typeof value === "string"))) return;
+    if (model || options) return { ...(model && { model }), ...(options && { options }) };
+  } catch { /* Ignore unreadable draft metadata without losing the text. */ }
 }
 
 function titleFor(text: string) {
@@ -75,10 +104,15 @@ export class AgentHistory {
       );
       CREATE TABLE IF NOT EXISTS agent_messages (
         seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, bindingId TEXT NOT NULL, threadId TEXT NOT NULL,
-        provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, toolDetail TEXT, activity TEXT,
+        provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, toolDetail TEXT, activity TEXT, attachments TEXT, unsentDefaults TEXT,
         FOREIGN KEY(bindingId,threadId) REFERENCES agent_threads(bindingId,id)
       );
       CREATE INDEX IF NOT EXISTS agent_messages_thread ON agent_messages(bindingId,threadId,seq);
+      CREATE TABLE IF NOT EXISTS agent_imports (
+        bindingId TEXT NOT NULL, threadId TEXT NOT NULL, provider TEXT NOT NULL, sourceId TEXT NOT NULL,
+        directory TEXT NOT NULL, PRIMARY KEY(bindingId,provider,sourceId),
+        FOREIGN KEY(bindingId,threadId) REFERENCES agent_threads(bindingId,id)
+      );
       CREATE TABLE IF NOT EXISTS agent_sessions (
         bindingId TEXT NOT NULL, threadId TEXT NOT NULL, provider TEXT NOT NULL,
         directory TEXT NOT NULL, identity TEXT NOT NULL, sessionId TEXT NOT NULL,
@@ -92,6 +126,12 @@ export class AgentHistory {
     }
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_messages') WHERE name='activity'").get()) {
       this.db.exec("ALTER TABLE agent_messages ADD COLUMN activity TEXT");
+    }
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_messages') WHERE name='attachments'").get()) {
+      this.db.exec("ALTER TABLE agent_messages ADD COLUMN attachments TEXT");
+    }
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_messages') WHERE name='unsentDefaults'").get()) {
+      this.db.exec("ALTER TABLE agent_messages ADD COLUMN unsentDefaults TEXT");
     }
     if (!messages && !sessions) return;
 
@@ -153,6 +193,38 @@ export class AgentHistory {
     return this.transaction(() => this.insert(bindingId, provider, ""));
   }
 
+  needsImportHandoff(bindingId: string, threadId: string) {
+    return !!this.db.prepare(`
+      SELECT 1 FROM agent_imports i WHERE i.bindingId=? AND i.threadId=?
+        AND NOT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.bindingId=i.bindingId AND s.threadId=i.threadId)
+    `).get(bindingId, threadId);
+  }
+
+  importedThread(bindingId: string, provider: AgentProvider, sourceId: string) {
+    const row = this.db.prepare("SELECT threadId FROM agent_imports WHERE bindingId=? AND provider=? AND sourceId=?")
+      .get(bindingId, provider, sourceId);
+    return row ? String(row.threadId) : undefined;
+  }
+
+  // The source ID is provenance only. Never install it as a writable native
+  // session or pass it to resume. Retrying an import reopens its local copy.
+  importConversation(bindingId: string, provider: AgentProvider, source: { id: string; directory: string; title: string },
+                     messages: { role: "user" | "assistant"; text: string }[]) {
+    return this.transaction(() => {
+      const existing = this.importedThread(bindingId, provider, source.id);
+      if (existing) return existing;
+      if (!messages.length) throw new FileProblem("这条会话没有已完成的文字问答。");
+      const threadId = this.insert(bindingId, provider, titleFor(source.title || messages[0].text));
+      this.db.prepare("INSERT INTO agent_imports(bindingId,threadId,provider,sourceId,directory) VALUES(?,?,?,?,?)")
+        .run(bindingId, threadId, provider, source.id, source.directory);
+      const add = this.db.prepare("INSERT INTO agent_messages(id,bindingId,threadId,provider,role,text) VALUES(?,?,?,?,?,?)");
+      for (const { role, text } of messages) add.run(randomUUID(), bindingId, threadId, provider, role, text);
+      add.run(randomUUID(), bindingId, threadId, provider, "system",
+        "已从「" + source.directory + "」导入文字记录。将在当前简历目录开启独立会话，并在首次普通消息中附带近期问答。");
+      return threadId;
+    });
+  }
+
   current(bindingId: string): string {
     const active = this.db.prepare("SELECT threadId FROM agent_active_threads WHERE bindingId=?").get(bindingId);
     return active ? String(active.threadId) : this.create(bindingId, null);
@@ -184,11 +256,20 @@ export class AgentHistory {
   load(bindingId: string, threadId = this.current(bindingId)) {
     const { provider } = this.thread(bindingId, threadId);
     const rows = this.db.prepare(`
-      SELECT id,provider,role,text,status,toolDetail,activity FROM agent_messages WHERE bindingId=? AND threadId=? ORDER BY seq
-    `).all(bindingId, threadId) as unknown as (Omit<AgentMessage, "activity"> & { provider: AgentProvider; activity: string | null })[];
-    const messages: AgentMessage[] = rows.map(({ id, provider, role, text, status, toolDetail, activity }) => {
+      SELECT id,provider,role,text,status,toolDetail,activity,attachments,unsentDefaults FROM agent_messages WHERE bindingId=? AND threadId=? ORDER BY seq
+    `).all(bindingId, threadId) as unknown as (Omit<AgentMessage, "activity" | "attachments" | "unsentDefaults"> & {
+      provider: AgentProvider; activity: string | null; attachments: string | null; unsentDefaults: string | null;
+    })[];
+    const messages: AgentMessage[] = rows.map(({ id, provider, role, text, status, toolDetail, activity, attachments, unsentDefaults }) => {
       const display = readActivity(activity, provider);
-      return { id, provider, role, text, status: status === "running" ? "unconfirmed" : status ?? undefined,
+      const paths = role === "user" && readAttachments(attachments);
+      // A crash before dispatch is safe to retry. After dispatch we cannot
+      // infer delivery and must not offer to repeat the operation as unsent.
+      const unsent = role === "user" && (status === "pending" || status === "failed");
+      const defaults = unsent && readUnsentDefaults(unsentDefaults);
+      return { id, provider, role, text, status: unsent ? "failed" : status === "running" ? "unconfirmed" : status ?? undefined,
+        ...(defaults && { unsentDefaults: defaults }),
+        ...(paths && { attachments: paths }),
         ...(role === "tool" && toolDetail ? { toolDetail } : {}), ...(display && { activity: display }),
       };
     });
@@ -200,12 +281,15 @@ export class AgentHistory {
     this.transaction(() => {
       this.thread(bindingId, threadId);
       requireChange(this.db.prepare(`
-        INSERT INTO agent_messages(id,bindingId,threadId,provider,role,text,status,toolDetail,activity) VALUES(?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET text=excluded.text,status=excluded.status,toolDetail=excluded.toolDetail,activity=excluded.activity
+        INSERT INTO agent_messages(id,bindingId,threadId,provider,role,text,status,toolDetail,activity,attachments,unsentDefaults) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET text=excluded.text,status=excluded.status,toolDetail=excluded.toolDetail,
+          activity=excluded.activity,attachments=excluded.attachments,unsentDefaults=excluded.unsentDefaults
         WHERE bindingId=excluded.bindingId AND threadId=excluded.threadId
           AND provider=excluded.provider AND role=excluded.role
       `).run(id, bindingId, threadId, provider, role, text, status ?? null,
-        role === "tool" ? message.toolDetail ?? null : null, message.activity ? JSON.stringify(message.activity) : null).changes);
+        role === "tool" ? message.toolDetail ?? null : null, message.activity ? JSON.stringify(message.activity) : null,
+        role === "user" && message.attachments?.length ? JSON.stringify(message.attachments) : null,
+        role === "user" && message.unsentDefaults ? JSON.stringify(message.unsentDefaults) : null).changes);
       this.db.prepare(`
         UPDATE agent_threads SET provider=?, updatedAt=?, title=CASE WHEN title='' THEN ? ELSE title END
         WHERE bindingId=? AND id=?
@@ -235,12 +319,12 @@ export class AgentHistory {
     if (!row) return;
     return {
       directory: String(row.directory), identity: String(row.identity), sessionId: String(row.sessionId),
-      attempted: row.attempted === 1, handoff: row.handoff === 1,
+      attempted: row.attempted === 1, handoff: pendingHandoff(row.handoff),
     };
   }
 
   remember(bindingId: string, provider: AgentProvider, directory: string, identity: string,
-           sessionId: string, threadId = this.current(bindingId), handoff = false) {
+           sessionId: string, threadId = this.current(bindingId), handoff?: Handoff) {
     this.transaction(() => {
       this.thread(bindingId, threadId);
       this.db.prepare(`
@@ -249,8 +333,8 @@ export class AgentHistory {
         ON CONFLICT(bindingId,threadId,provider) DO UPDATE SET
           directory=excluded.directory, identity=excluded.identity, sessionId=excluded.sessionId,
           attempted=CASE WHEN sessionId=excluded.sessionId THEN attempted ELSE 0 END,
-          handoff=CASE WHEN sessionId=excluded.sessionId THEN handoff ELSE excluded.handoff END
-      `).run(bindingId, threadId, provider, directory, identity, sessionId, Number(handoff));
+          handoff=CASE WHEN sessionId=excluded.sessionId AND excluded.handoff=0 THEN handoff ELSE excluded.handoff END
+      `).run(bindingId, threadId, provider, directory, identity, sessionId, handoff ? handoffs[handoff] : 0);
       this.db.prepare("UPDATE agent_threads SET provider=? WHERE bindingId=? AND id=?")
         .run(provider, bindingId, threadId);
     });

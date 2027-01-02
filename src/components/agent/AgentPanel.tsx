@@ -9,6 +9,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AgentComposer } from "./AgentComposer";
+import { AgentAttachments, AttachmentPicker, useAttachmentDrop } from "./AgentAttachments";
 import { AgentTimeline } from "./AgentTimeline";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { AgentRecovery } from "./AgentRecovery";
@@ -85,13 +86,14 @@ function PermissionRequest({ zh, permission, chat }: { zh: boolean; permission: 
 export default function AgentPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const zh = useLocale() === "zh";
   const chat = useDesktopAgent(id);
+  const drop = useAttachmentDrop(id, chat);
   const { state, provider, draft, pending } = chat;
   const info = chat.agents.find(item => item.provider === provider);
   const current = state?.provider === provider ? state : undefined;
   const phase = current?.phase ?? "idle";
   const working = phase === "configuring" || phase === "connecting" || phase === "running" || phase === "permission";
   const enabled = Boolean(state && info?.available && !working && !pending);
-  const canSend = enabled && !current?.resumeFailed && !!draft.trim();
+  const canSend = enabled && !chat.adding && !current?.resumeFailed && !!draft.trim();
   const messages = state?.messages ?? [];
   const problem = chat.error || current?.error;
   const lastRequest = phase === "error" ? chat.lastRequest : undefined;
@@ -108,8 +110,14 @@ export default function AgentPanel({ id, onClose }: { id: string; onClose: () =>
   return (
     <aside
       aria-label={title}
-      className="flex h-full min-w-0 flex-col bg-background"
+      className="relative flex h-full min-w-0 flex-col bg-background"
+      {...drop.handlers}
     >
+      {drop.over && (
+        <div className="pointer-events-none absolute inset-2 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-foreground/30 bg-background/90 text-sm">
+          {zh ? "松开以附加到当前对话" : "Drop to attach to this chat"}
+        </div>
+      )}
       <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-2">
         <AgentThreadPicker chat={chat} zh={zh} />
         {(phase === "ready" || phase === "configuring") && (
@@ -157,6 +165,11 @@ export default function AgentPanel({ id, onClose }: { id: string; onClose: () =>
 
       <div className="max-h-[42%] shrink-0 space-y-2 overflow-y-auto px-3 text-xs leading-5 [overflow-wrap:anywhere]">
         {state?.permission && <PermissionRequest zh={zh} permission={state.permission} chat={chat} />}
+        {chat.restoreDraft && !working && !current?.resumeFailed && (
+          <Button size="sm" variant="outline" disabled={pending} onClick={chat.restoreDraft}>
+            <RotateCw />{zh ? "恢复未发送的消息到输入框" : "Restore unsent message to composer"}
+          </Button>
+        )}
         {problem && (
           <div role="alert" className="space-y-2 rounded-xl bg-destructive/5 p-3 text-destructive">
             <p className="flex items-start gap-1.5"><CircleAlert className="mt-0.5 size-4 shrink-0" />{problem}</p>
@@ -199,14 +212,19 @@ export default function AgentPanel({ id, onClose }: { id: string; onClose: () =>
       {/* Remount Tiptap's undo stack and popovers when the conversation changes. */}
       <div key={`composer-${state?.threadId}`}
         className="m-3 shrink-0 rounded-2xl border bg-card p-2 shadow-sm transition-colors focus-within:border-ring/50">
+        <AgentAttachments chat={chat} zh={zh} />
         {state && (
           <AgentComposer
+            id={id} onAttach={chat.attach} commands={current?.commands}
             zh={zh} value={draft} onChange={chat.updateDraft}
             canSend={canSend} onSend={() => chat.send()}
           />
         )}
         <div className="flex items-center justify-between gap-1">
-          <AgentPickers zh={zh} chat={chat} disabled={!state || working || pending} />
+          <div className="flex min-w-0 items-center">
+            <AttachmentPicker chat={chat} zh={zh} />
+            <AgentPickers zh={zh} chat={chat} disabled={!state || working || pending} />
+          </div>
           {working ? (
             <Button
               size="icon" className="size-8 shrink-0 rounded-full" disabled={pending}

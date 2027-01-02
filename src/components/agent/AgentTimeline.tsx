@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, Loader2, MessagesSquare } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Bot, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AgentMessage } from "@/lib/desktopAgent";
 import { Conversation } from "./timeline/Conversation";
@@ -51,8 +51,8 @@ export function AgentTimeline({ zh, messages, progress, onPrompt }: TimelineProp
         <div ref={content} className="flex min-h-full flex-col gap-4 p-4 text-sm [overflow-wrap:anywhere]">
           {!messages.length && !progress && (
             <div className="m-auto w-full max-w-xs py-4">
-              <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted">
-                <MessagesSquare className="size-5" />
+              <div className="mb-3 flex size-10 items-center justify-center rounded-xl border bg-card">
+                <Bot className="size-5" />
               </div>
               <h2 className="text-base font-semibold">{zh ? "一起打磨这份简历" : "Work on this resume"}</h2>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">

@@ -4,11 +4,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { _electron as electron } from "playwright";
+import { launchDesktop, project } from "./fixtures/desktop-project.mjs";
 import { AgentHistory } from "../build/desktop/main/agent-history.cjs";
 
-const project = fileURLToPath(new URL("../", import.meta.url));
 const title = "离线会话测试";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const chat = page => page.getByRole("complementary", { name: "Agent 对话" });
@@ -22,7 +20,7 @@ async function withDesktop(home, profile, check) {
     if (/^(?:HOME|USERPROFILE|AGENTRESUME_DEV_ORIGIN|ELECTRON_RUN_AS_NODE|CODEX_.+|CLAUDE_.+)$/i.test(key)) delete env[key];
   }
   const executablePath = process.env.AGENTRESUME_TEST_EXE;
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath, env: { ...env, HOME: home, USERPROFILE: home },
     args: [...(executablePath ? [] : [project]), `--user-data-dir=${profile}`, "--disable-renderer-backgrounding"],
   });
@@ -166,6 +164,10 @@ test("desktop chat isolates drafts, reopens local threads and targets recovery a
     for (const [thread, text] of [[second, secondTitle], [first, firstTitle]]) {
       history.write(id, "codex", { id: randomUUID(), role: "user", text }, thread);
     }
+    history.write(id, "codex", {
+      id: randomUUID(), role: "user", text: "上次连接中断", status: "pending", attachments: ["岗位.md"],
+      unsentDefaults: { model: "offline-model", options: { mode: "read-only" } },
+    }, second);
   } finally {
     history.close();
   }
@@ -173,6 +175,13 @@ test("desktop chat isolates drafts, reopens local threads and targets recovery a
     await button(page.locator(`[data-resume-id="${id}"]`), "编辑").click();
     const timeline = chat(page).getByRole("log");
     await timeline.getByText(secondTitle, { exact: true }).waitFor();
+    await timeline.getByText("未发送", { exact: true }).waitFor();
+    await expectDraft(page, "");
+    await button(chat(page), "恢复未发送的消息到输入框").click();
+    await expectDraft(page, "上次连接中断");
+    await button(chat(page), "移除附件 岗位.md").waitFor();
+    assert.equal((await snapshot(page, id)).phase, "idle");
+    assert.equal((await snapshot(page, id)).messages.length, 2);
     assert.equal(await timeline.getByText(firstTitle, { exact: true }).count(), 0);
     const dialog = await openHistory(page, second);
     await dialog.getByRole("searchbox", { name: "搜索会话" }).fill("项目");

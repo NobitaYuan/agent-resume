@@ -10,12 +10,13 @@ import {
   resumeFolderName, useDesktopResumes, type DirectoryChoice,
 } from "@/lib/desktopResumes";
 import { useDesktopAction } from "./useDesktopAction";
+import { DocumentImport } from "./DocumentImport";
 
 // The selected folder belongs to this operation alone. Paths displayed in the
 // renderer are informational; the native picker issues the token used on save.
-export function useDesktopLocation() {
-  const [choice, setChoice] = useState<DirectoryChoice>();
-  const [title, setTitle] = useState("");
+export function useDesktopLocation(initial?: { choice?: DirectoryChoice; title: string }) {
+  const [choice, setChoice] = useState<DirectoryChoice | undefined>(initial?.choice);
+  const [title, setTitle] = useState(initial?.title ?? "");
   const action = useDesktopAction();
   const canCreate = !choice || choice.state === "parent";
 
@@ -24,10 +25,10 @@ export function useDesktopLocation() {
     setTitle("");
   };
 
-  function create(templateId: string | null, color?: string) {
+  function create(templateId: string | null, color?: string, includeExamples = false) {
     if (!canCreate) return;
     void action.run(async () => {
-      const id = await createDesktopResume(templateId, choice, title.trim() || undefined, color);
+      const id = await createDesktopResume(templateId, choice, title.trim() || undefined, { color, includeExamples });
       if (id) await action.edit(id);
     });
   }
@@ -37,19 +38,26 @@ export function useDesktopLocation() {
 
 type LocationProps = {
   location: ReturnType<typeof useDesktopLocation>;
-  importing?: boolean;
+  importing?: boolean | "document";
   stacked?: boolean;
+  onSelectExisting?: (choice: DirectoryChoice) => void;
 };
 
-export function DesktopLocation({ location, importing = false, stacked = false }: LocationProps) {
+export function resumeDestination(folder: string, title: string, existing = false) {
+  const separator = folder.includes("\\") ? "\\" : "/";
+  const parts = [folder.replace(/[\\/]$/, "")];
+  if (!existing) parts.push(resumeFolderName(title));
+  return [...parts, "resume.json"].join(separator);
+}
+
+export function DesktopLocation({ location, importing = false, stacked = false, onSelectExisting }: LocationProps) {
   const zh = useLocale() === "zh";
   const { choice, setChoice, title, setTitle, canCreate, run, edit, busy } = location;
   const { bindings, defaultLocation } = useDesktopResumes();
   const known = choice && Object.values(bindings).find(binding => binding.directory === choice.directory);
   const folder = choice?.directory ?? defaultLocation?.directory ?? "";
   const placeholder = zh ? "未命名简历" : "Untitled resume";
-  const separator = folder.includes("\\") ? "\\" : "/";
-  const destination = [folder.replace(/[\\/]$/, ""), resumeFolderName(title.trim() || placeholder), "resume.json"].join(separator);
+  const destination = resumeDestination(folder, title.trim() || placeholder);
   const choose = () => run(async () => {
     const selected = await chooseDirectory(importing ? "import" : "create");
     if (selected) setChoice(selected);
@@ -58,7 +66,7 @@ export function DesktopLocation({ location, importing = false, stacked = false }
   return (
     <div className="min-w-0 space-y-3">
       <div className={stacked ? "grid min-w-0 gap-4" : "flex min-w-0 flex-wrap items-end gap-3"}>
-        {!importing && canCreate && (
+        {importing !== true && canCreate && (
           <label className="flex min-w-44 flex-1 flex-col gap-1.5 text-sm font-medium">
             {zh ? "简历名称" : "Resume name"}
             <Input value={title} disabled={busy} onChange={event => setTitle(event.target.value)}
@@ -84,7 +92,7 @@ export function DesktopLocation({ location, importing = false, stacked = false }
           </div>
         </div>
       </div>
-      {folder && canCreate && !importing && (
+      {folder && canCreate && importing !== true && (
         <p className="flex min-w-0 gap-2 text-xs text-muted-foreground">
           <span className="shrink-0">{zh ? "将保存到" : "Will save to"}</span>
           <span className="select-text truncate" dir="rtl" title={destination}><bdi dir="ltr">{destination}</bdi></span>
@@ -113,7 +121,9 @@ export function DesktopLocation({ location, importing = false, stacked = false }
               {zh ? "在此新建子文件夹" : "Create in a new subfolder"}
             </Button>
             {choice.state === "existing" ? (
-              <Button disabled={busy} onClick={() => run(async () => edit(await openExisting(choice)))}>
+              <Button disabled={busy} onClick={() => onSelectExisting
+                ? onSelectExisting(choice)
+                : run(async () => edit(await openExisting(choice)))}>
                 {zh ? "打开已有简历" : "Open existing resume"}
               </Button>
             ) : known ? (
@@ -137,11 +147,13 @@ export function DesktopImportButton() {
   const t = useTranslations();
   const input = useRef<HTMLInputElement>(null);
   const [options, setOptions] = useState(false);
+  const [format, setFormat] = useState<"json" | "document" | "paste">("json");
   const location = useDesktopLocation();
   const label = t("dashboard.resumes.importDialog.jsonTitle");
   const customize = zh ? "选择导入位置" : "Choose import location";
   const close = () => {
     setOptions(false);
+    setFormat("json");
     location.reset();
   };
 
@@ -170,25 +182,42 @@ export function DesktopImportButton() {
         <Braces />{label}
       </Button>
       <Button variant="outline" className="rounded-l-none border-l-0 px-2" disabled={location.busy}
-        aria-label={customize} title={customize} onClick={() => setOptions(true)}>
-        <ChevronDown />
+        aria-label={customize} title={zh ? "导入其他格式或选择保存位置" : "More formats and save location"} onClick={() => setOptions(true)}>
+        <span className="hidden text-xs lg:inline">PDF / Markdown</span><ChevronDown />
       </Button>
       <Dialog open={options} onOpenChange={open => { if (!open && !location.busy) close(); }}>
-        <DialogContent hideClose={location.busy} className="max-w-lg">
+        <DialogContent hideClose={location.busy} className="max-h-[90vh] max-w-xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{customize}</DialogTitle>
+            <DialogTitle>{zh ? "导入简历" : "Import resume"}</DialogTitle>
             <DialogDescription>
               {zh ? "将在所选位置下新建以简历名称命名的文件夹，保存独立副本。原文件保持不变。" :
                 "Save a copy in a new subfolder named after the resume. The original file stays unchanged."}
             </DialogDescription>
           </DialogHeader>
-          <DesktopLocation location={location} importing />
-          <DialogFooter>
-            <Button variant="outline" disabled={location.busy} onClick={close}>{t("common.cancel")}</Button>
-            <Button disabled={location.busy || !location.canCreate} onClick={() => input.current?.click()}>
-              {zh ? "选择 JSON 文件" : "Choose JSON file"}
-            </Button>
-          </DialogFooter>
+          <div className="flex rounded-xl bg-foreground/[0.05] p-1">
+            {(["json", "document", "paste"] as const).map(mode => (
+              <button key={mode} type="button" disabled={location.busy} aria-pressed={format === mode}
+                className="flex-1 rounded-lg px-1 py-2 text-sm aria-pressed:bg-background aria-pressed:font-medium aria-pressed:shadow-sm"
+                onClick={() => setFormat(mode)}>
+                {mode === "json" ? "JSON" : mode === "document" ? "PDF / Markdown" : zh ? "粘贴 Markdown" : "Paste Markdown"}
+              </button>
+            ))}
+          </div>
+          {format === "json" ? (
+            <>
+              <DesktopLocation location={location} importing />
+              <DialogFooter>
+                <Button variant="outline" disabled={location.busy} onClick={close}>{t("common.cancel")}</Button>
+                <Button disabled={location.busy || !location.canCreate} onClick={() => input.current?.click()}>
+                  {zh ? "选择 JSON 文件" : "Choose JSON file"}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <DocumentImport key={format} paste={format === "paste"} zh={zh} location={location} close={close}>
+              <DesktopLocation location={location} importing="document" />
+            </DocumentImport>
+          )}
         </DialogContent>
       </Dialog>
     </div>

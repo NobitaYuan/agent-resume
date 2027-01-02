@@ -3,10 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { _electron as electron } from "playwright";
+import { launchDesktop, project } from "./fixtures/desktop-project.mjs";
 
-const project = fileURLToPath(new URL("../", import.meta.url));
 const dashboard = "agentresume://local/app/dashboard/resumes";
 const workbench = /^agentresume:\/\/local\/app\/workbench\/[^/]+$/;
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -251,7 +249,7 @@ test("offline Agent panel keeps editing, drafts, layout and events isolated", { 
     if (/^(?:HOME|USERPROFILE|AGENTRESUME_DEV_ORIGIN|ELECTRON_RUN_AS_NODE|CODEX_.+|CLAUDE_.+)$/i.test(key)) delete env[key];
   }
   const executablePath = process.env.AGENTRESUME_TEST_EXE;
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath, env: { ...env, HOME: home, USERPROFILE: home },
     args: [...(executablePath ? [] : [project]), `--user-data-dir=${profile}`, "--disable-renderer-backgrounding"],
   });

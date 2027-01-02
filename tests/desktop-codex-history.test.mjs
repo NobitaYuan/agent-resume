@@ -51,16 +51,50 @@ test("recover the exact visible sequence and leave receipts, hidden items and ex
 });
 
 test("recognize AgentResume prompt framing without accepting quoted or suffix-only questions", () => {
-  const context = recentConversation(local("past"));
-  const parts = buildPrompt("继续", instructions("agentresume_123456abcdef"), false, context);
-  for (const content of [parts, [{ type: "text", text: parts.map(part => part.text).join("").replaceAll("\n", "\r\n") }]]) {
-    const snapshot = native("one.md");
-    snapshot.items[0].content = content;
-    assert.equal(recoverCodexActivity(local(""), [snapshot]).get("t").command, "cat one.md");
+  const fresh = recentConversation(local("past"));
+  const returning = recentConversation(local("past"), undefined, "codex");
+  const legacy = fresh.replace("已开启独立会话。", "原生上下文未恢复。");
+  for (const context of [fresh, returning, legacy]) {
+    const parts = buildPrompt("继续", instructions("agentresume_123456abcdef"), false, context);
+    for (const content of [parts, [{ type: "text", text: parts.map(part => part.text).join("").replaceAll("\n", "\r\n") }]]) {
+      const snapshot = native("one.md");
+      snapshot.items[0].content = content;
+      assert.equal(recoverCodexActivity(local(""), [snapshot]).get("t").command, "cat one.md");
+    }
   }
   const wrong = native("two.md");
   wrong.items[0] = question("另一个请求里引用了\n继续");
   assert.equal(recoverCodexActivity(local(""), [wrong]).size, 0);
+});
+
+test("handoff keeps only bounded ordinary exchanges, without tool, attachment or interrupted-turn metadata", () => {
+  const messages = [
+    { ...message("u", "user", "用户问题"), attachments: ["附件标记.md"] },
+    { ...message("c", "assistant", "过程标记"), activity: { kind: "commentary" } },
+    { ...message("t", "tool", "工具标记"), toolDetail: "审批标记", activity: { command: "命令标记" } },
+    message("r", "receipt", "回执标记"),
+    message("s", "system", "系统标记"),
+    message("a", "assistant", "有效回答"),
+    message("slash", "user", "/help"),
+    message("help", "assistant", "命令回复标记"),
+    { ...message("pending", "user", "未结束标记"), status: "unconfirmed" },
+    message("partial", "assistant", "不完整标记"),
+    { ...message("failed", "user", "中断标记"), status: "interrupted" },
+    message("answer", "assistant", "部分标记"),
+    message("retry", "user", "本轮重试标记"),
+  ];
+  const excerpt = recentConversation(messages, "retry", "claude");
+  assert.match(excerpt, /用户问题/);
+  assert.match(excerpt, /有效回答/);
+  assert.doesNotMatch(excerpt, /标记|\/help|未恢复/);
+  assert.equal(recentConversation(messages.slice(7)), undefined);
+  const many = Array.from({ length: 500 }, (_, i) => [
+    message("u" + i, "user", "问题" + i + " " + "甲".repeat(1000)), message("a" + i, "assistant", "乙".repeat(1000)),
+  ]).flat();
+  const limited = recentConversation(many, undefined, "codex");
+  assert.ok(limited.length < 8200);
+  assert.match(limited, /问题499/);
+  assert.doesNotMatch(limited, /问题400/);
 });
 
 test("repeated questions need unique matches in both directions, even with a partial history page", () => {

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AgentState, DesktopAgent, DesktopBridge, FileRecord, ResumeFiles } from "../bridge.cjs";
 
 async function agentCall<K extends Exclude<keyof DesktopAgent, "onChange">>(method: K, ...args: Parameters<DesktopAgent[K]>):
@@ -15,12 +15,54 @@ async function invoke<K extends keyof ResumeFiles>(method: K, ...args: Parameter
   return result.value;
 }
 
+async function materialCall<T>(method: string, ...args: unknown[]): Promise<T> {
+  const result = await ipcRenderer.invoke("resume:materials", method, ...args);
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+}
+
+function pathsOf(files: File[]) {
+  if (!Array.isArray(files)) throw new Error("请从文件管理器选择素材。");
+  const sources = Array.from(files, file => webUtils.getPathForFile(file));
+  if (sources.some(path => !path)) throw new Error("请从文件管理器拖入本地文件或文件夹。");
+  return sources;
+}
+
 const bridge: DesktopBridge = {
+  materials: {
+    stage: async files => materialCall("stage", pathsOf(files)),
+    stageMarkdown: text => materialCall("stageMarkdown", text),
+    choose: kind => materialCall("choose", kind),
+    release: tokens => materialCall("release", tokens),
+    place: (id, tokens) => materialCall("place", id, tokens),
+    list: (id, parent) => materialCall("list", id, parent),
+    search: (id, query) => materialCall("search", id, query),
+    pick: (id, parent, kind) => materialCall("pick", id, parent, kind),
+    async drop(id, parent, files) {
+      return materialCall("drop", id, parent, pathsOf(files));
+    },
+    open: (id, path) => materialCall("open", id, path),
+    reveal: (id, path) => materialCall("reveal", id, path),
+    onChange(id, listener) {
+      const receive = (_event: Electron.IpcRendererEvent, changed: string) => {
+        if (id === changed) listener();
+      };
+      ipcRenderer.on("resume:materials-changed", receive);
+      ipcRenderer.send("resume:materials-watch", id, true);
+      return () => {
+        ipcRenderer.removeListener("resume:materials-changed", receive);
+        ipcRenderer.send("resume:materials-watch", id, false);
+      };
+    },
+  },
   agent: {
+    catalog: (...args) => agentCall("catalog", ...args),
     discover: () => agentCall("discover"),
     get: id => agentCall("get", id),
     newThread: (id, provider) => agentCall("newThread", id, provider),
     selectThread: (id, threadId) => agentCall("selectThread", id, threadId),
+    externalChats: (...args) => agentCall("externalChats", ...args),
+    importChat: (id, token) => agentCall("importChat", id, token),
     connect: (...args) => agentCall("connect", ...args),
     send: (...args) => agentCall("send", ...args),
     stop: (...args) => agentCall("stop", ...args),

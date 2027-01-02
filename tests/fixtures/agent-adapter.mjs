@@ -72,7 +72,7 @@ async function mount(server) {
   const init = await callMcp("initialize", { protocolVersion: "2025-06-18" });
   assert.equal(init.serverInfo.name, server.name);
   const { tools } = await callMcp("tools/list", {});
-  assert.equal(tools.length, 1);
+  assert.deepEqual(tools.map(tool => tool.name), ["commit-resume", "import-resume", "read-document"]);
   assert.equal(tools[0].name, "commit-resume");
   assert.ok(tools[0].inputSchema.properties.changes);
 }
@@ -93,6 +93,61 @@ const commit = description => callMcp("tools/call", { name: "commit-resume", arg
   changes: [{ op: "update", section: "projects", id: "p2", fields: { description } }],
 } });
 
+async function documentPrompt(command, prefix) {
+  const invoke = (name, args) => callMcp("tools/call", { name, arguments: args });
+  const source = "原件/旧简历.md";
+  if (command === "核对扫描页") {
+    const path = "扫描件.pdf";
+    assert.ok(prefix.includes(JSON.stringify([path])));
+    const image = await invoke("read-document", { path, format: "image", startPage: 3 });
+    assert.equal(image.isError, false);
+    assert.deepEqual(image.content.map(block => block.type), ["text", "image"]);
+    assert.equal(image.content[0].text, "第 3 页（共 3 页）");
+    assert.equal(image.content[1].mimeType, "image/jpeg");
+    const jpeg = Buffer.from(image.content[1].data, "base64");
+    assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+    assert.equal(jpeg.readUInt16BE(jpeg.length - 2), 0xffd9);
+    const rejected = await invoke("read-document", { path, format: "image", startPage: 4 });
+    assert.equal(rejected.isError, true);
+    assert.match(rejected.content[0].text, /共 3 页/);
+    return text("已收到第三页图片");
+  }
+  if (command === "首发参数") return text(JSON.stringify({ model, mode }));
+  if (command === "导入结构错误") {
+    const result = await invoke("import-resume", { basic: { name: "不得写入" }, projects: [{ description: [42] }] });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /projects\[0\]\.description\[0\]/);
+    return text("原内容已保留");
+  }
+  assert.ok(prefix.includes(JSON.stringify([source])));
+  assert.ok(!prefix.includes("fixture-body"));
+  const read = args => invoke("read-document", args);
+  const result = await read({ path: source });
+  assert.equal(result.isError, false);
+  const markdown = result.content[0].text;
+  assert.match(markdown, /fixture-body/);
+  if (command === "只核对原文") {
+    const foreign = process.env.TEST_FOREIGN_DOCUMENT;
+    for (const request of [
+      { path: foreign }, { path: relative(process.cwd(), foreign).replaceAll("\\", "/") },
+      { path: source, startPage: 1 }, { path: "resume.json" }, { path: source, directory: foreign },
+    ]) {
+      const rejected = await read(request);
+      assert.equal(rejected.isError, true);
+      assert.doesNotMatch(rejected.content[0].text, /fixture-foreign|fixture-body/);
+    }
+    return text("已只读核对原件");
+  }
+  assert.equal(command, "整份导入原文");
+  const [, name, project, task] = markdown.match(/^# (.+)\n## (.+)\n- (.+)\n/);
+  const saved = await invoke("import-resume", { basic: { name }, projects: [{ name: project, description: [task] }] });
+  assert.equal(saved.isError, false);
+  assert.match(saved.content[0].text, /已保存.*项目经历/);
+  // Keep the turn open until the parent has observed the save and preview.
+  await permission("read", "后续复核.md");
+  text("原文已导入");
+}
+
 async function prompt(parts) {
   const command = parts.at(-1).text;
   const prefix = parts.slice(0, -1).map(part => part.text).join("");
@@ -103,6 +158,13 @@ async function prompt(parts) {
     fallback = false;
   }
   text("错误会话", "other");
+  if (process.env.TEST_FOREIGN_DOCUMENT) return documentPrompt(command, prefix);
+  if (process.env.TEST_COMMANDS && command.startsWith("/")) {
+    assert.deepEqual(parts, [{ type: "text", text: "/project:review 保留格式" }]);
+    update({ sessionUpdate: "available_commands_update", availableCommands: [] });
+    update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "foreign" }] }, "other");
+    return text("原生命令已收到");
+  }
   if (process.env.TEST_PROMPT_MARKERS) {
     // Report only known test markers, never the prompt or the transcript.
     if (command === "/help") return text("帮助命令回复");
@@ -219,6 +281,16 @@ async function handle({ method, id, params, result }) {
     }
     if (params.mcpServers.length) await mount(params.mcpServers[0]);
     if (loaded && transport) assert.equal((await commit("重放提交")).isError, true);
+    if (process.env.TEST_COMMANDS) {
+      // Real ACP adapters can publish commands before replying to new/load.
+      update({ sessionUpdate: "available_commands_update", availableCommands: loaded
+        ? [{ name: "restored", description: "恢复后的命令" }]
+        : [
+          { name: "/project:review", description: "检查项目", input: { hint: "项目名" }, _meta: { hidden: true } },
+          { name: "project:review" }, { name: "/" }, { name: "invalid name" }, null,
+        ] });
+      update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "foreign" }] }, "other");
+    }
     if (process.env.TEST_LEGACY_MODES) return reply({ sessionId, modes: {
       currentModeId: "default", availableModes: [{ id: "default" }, { id: "plan" }, { id: "auto" }],
     } });
@@ -239,7 +311,8 @@ async function handle({ method, id, params, result }) {
       model = value;
       mode = "read-only";
     } else if (configId === "mode") {
-      assert.equal(model, "first", "the client must not replay the old mode after a model change");
+      if (process.env.TEST_FOREIGN_DOCUMENT) assert.equal(model, "second", "select the requested model before its explicit settings");
+      else assert.equal(model, "first", "the client must not replay the old mode after a model change");
       mode = value;
     } else if (configId === "fast-mode") {
       // The live push can arrive before an older RPC result (or replace it).

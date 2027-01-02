@@ -7,6 +7,8 @@ import { useDesktopResumes } from "@/lib/desktopResumes";
 import { Plus, Settings, AlertCircle } from "lucide-react";
 import { DesktopImportButton } from "./DesktopLocation";
 import { DefaultLocationButton } from "./DefaultLocationButton";
+import { DesktopFirstTurn } from "./DesktopFirstTurn";
+import { desktopGallery, desktopCardGrid, webCardGrid } from "../gallery";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -264,13 +266,13 @@ export const ResumeWorkbench = () => {
     };
 
     return (
-        <ScrollArea className="h-[calc(100vh-2rem)] w-full">
+        <ScrollArea className={desktop ? "h-full w-full" : "h-[calc(100vh-2rem)] w-full"}>
             <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.3 }}
-                className="flex-1 space-y-6 py-8"
+                className={desktop ? cn(desktopGallery, "space-y-8") : "flex-1 space-y-6 py-8"}
             >
                 {!desktop && <motion.div
                     className="flex w-full items-center justify-center px-4"
@@ -325,7 +327,7 @@ export const ResumeWorkbench = () => {
                 </motion.div>}
 
                 <motion.div
-                    className="px-4 sm:px-6 flex items-center justify-between"
+                    className={cn("flex items-center justify-between", !desktop && "px-4 sm:px-6")}
                     initial={{ y: -20, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     transition={{ duration: 0.3 }}
@@ -355,13 +357,15 @@ export const ResumeWorkbench = () => {
                     </div>
                 </motion.div>
 
+                {desktop && <DesktopFirstTurn onManualCreate={() => setIsCreateModalOpen(true)} />}
+
                 <motion.div
-                    className="flex-1 w-full p-3 sm:p-6"
+                    className={desktop ? "w-full pb-6" : "flex-1 w-full p-3 sm:p-6"}
                     initial={{ y: 20, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     transition={{ duration: 0.3, delay: 0.2 }}
                 >
-                    <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6">
+                    <div className={desktop ? desktopCardGrid : webCardGrid}>
                         <motion.div
                             whileHover={{ scale: 1.02 }}
                             whileTap={{ scale: 0.98 }}
